@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lexapp/core/theme/app_theme.dart';
-import 'package:lexapp/core/theme/theme_mode_controller.dart';
-import 'package:lexapp/main.dart';
-import 'package:lexapp/screens/main_screen.dart';
+import 'package:lexapp/core/network/api_client.dart';
+import 'package:lexapp/models/backend_models.dart';
+import 'package:lexapp/screens/home_screen.dart';
 import 'package:lexapp/services/app_data_service.dart';
-import 'package:lexapp/services/chat_service.dart';
+import 'package:lexapp/services/backend_repository.dart';
 import 'package:provider/provider.dart';
 
 void main() {
@@ -19,27 +19,41 @@ void main() {
   });
 
   testWidgets('LexApp dashboard renders', (tester) async {
-    await tester.pumpWidget(const LexApp());
-    await tester.pump(const Duration(milliseconds: 2100));
-    await tester.pumpAndSettle();
-    expect(find.text('Bienvenido a LexApp'), findsOneWidget);
-
-    await tester.pumpWidget(const LexApp());
-    await tester.pump();
     await tester.pumpWidget(
       MultiProvider(
         providers: [
-          ChangeNotifierProvider(create: (_) => ThemeModeController()),
-          ChangeNotifierProvider(create: (_) => ChatService()),
           ChangeNotifierProvider(create: (_) => AppDataService()),
+          Provider<BackendRepository>(create: (_) => _FakeBackendRepository()),
         ],
-        child: const MaterialApp(home: MainScreen()),
+        child: const MaterialApp(home: Scaffold(body: HomeScreen())),
       ),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(find.text('Hola, Ricardo'), findsOneWidget);
+    expect(find.text('Hola, Ana'), findsOneWidget);
     expect(find.text('Buscar abogado'), findsOneWidget);
-    expect(find.text('Inicio'), findsOneWidget);
+    expect(find.text('Caso #17'), findsOneWidget);
   });
+}
+
+class _FakeBackendRepository extends BackendRepository {
+  _FakeBackendRepository() : super(ApiClient());
+
+  @override
+  Future<List<BackendCase>> getCases() async => [
+    BackendCase(
+      idCaso: 17,
+      idCliente: 3,
+      nombreCliente: 'Ana Pérez',
+      idAbogado: 8,
+      nombreAbogado: 'Lic. Luis Ruiz',
+      titulo: 'Asesoría laboral',
+      estadoCaso: 'en_progreso',
+      progresoPorcentaje: 40,
+      fechaCreacion: DateTime.utc(2026, 4, 3),
+    ),
+  ];
+
+  @override
+  Future<List<BackendAppointment>> getAppointments() async => [];
 }

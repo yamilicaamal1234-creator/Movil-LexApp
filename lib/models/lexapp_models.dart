@@ -66,20 +66,24 @@ class CaseModel {
 }
 
 class ConversationModel {
+  final int caseId;
   final String lawyer;
   final String caseNumber;
   final String time;
   final String preview;
   int unreadCount;
   final bool online;
+  final bool isActive;
 
   ConversationModel({
+    required this.caseId,
     required this.lawyer,
     required this.caseNumber,
     required this.time,
     required this.preview,
     required this.unreadCount,
     required this.online,
+    required this.isActive,
   });
 }
 

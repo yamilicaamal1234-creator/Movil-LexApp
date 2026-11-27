@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_config.dart';
@@ -18,13 +20,49 @@ class ApiClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          final token = await _storage.read(key: 'access_token');
-          if (token != null && token.isNotEmpty) {
+          final token =
+              await _storage.read(key: 'access_token') ??
+              await _storage.read(key: 'jwt_token');
+          if (token != null && _isValidToken(token)) {
             options.headers['Authorization'] = 'Bearer $token';
+            handler.next(options);
+            return;
           }
-          handler.next(options);
+          if (token != null) {
+            await _storage.delete(key: 'access_token');
+            await _storage.delete(key: 'jwt_token');
+          }
+          if (options.path.toLowerCase().endsWith('/api/auth/login')) {
+            handler.next(options);
+            return;
+          }
+          handler.reject(
+            DioException(
+              requestOptions: options,
+              type: DioExceptionType.cancel,
+              error: const ApiException('Inicia sesión para continuar.'),
+            ),
+          );
         },
         onError: (error, handler) async {
+          if (error.error is ApiException) {
+            handler.next(error);
+            return;
+          }
+          if (error.response?.statusCode == 401 &&
+              !error.requestOptions.path.toLowerCase().endsWith(
+                '/api/auth/login',
+              )) {
+            await clearSession();
+            handler.reject(
+              DioException(
+                requestOptions: error.requestOptions,
+                type: DioExceptionType.cancel,
+                error: const ApiException('Inicia sesión para continuar.'),
+              ),
+            );
+            return;
+          }
           final response = error.response;
           final data = response?.data;
           String message = error.message ?? 'Error de conexión';
@@ -59,5 +97,25 @@ class ApiClient {
   Future<void> saveToken(String token) =>
       _storage.write(key: 'access_token', value: token);
   Future<String?> getToken() => _storage.read(key: 'access_token');
-  Future<void> clearSession() => _storage.delete(key: 'access_token');
+  Future<void> clearSession() async {
+    await _storage.delete(key: 'access_token');
+    await _storage.delete(key: 'jwt_token');
+  }
+
+  static bool _isValidToken(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      if (payload is! Map || payload['exp'] is! num) return false;
+      final expiration = DateTime.fromMillisecondsSinceEpoch(
+        (payload['exp'] as num).toInt() * 1000,
+      );
+      return expiration.isAfter(DateTime.now());
+    } on FormatException {
+      return false;
+    }
+  }
 }

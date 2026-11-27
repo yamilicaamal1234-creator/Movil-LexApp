@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../screens/case_detail_screen.dart';
+import '../../screens/chat_screen.dart';
 import '../../screens/chatbot_screen.dart';
+import '../../screens/appointment_screen.dart';
 import '../../screens/lexapp_screens.dart';
 import '../../screens/splash_screen.dart';
 
@@ -58,6 +61,7 @@ class AppRoutes {
   static const waitingRoom = '/waiting-room';
   static const videoCall = '/video-call';
   static const paymentMethods = '/payment-methods';
+  static const appointment = '/appointment';
   static const security = '/security';
 
   static Route<dynamic> generateRoute(RouteSettings settings) {
@@ -77,7 +81,6 @@ class AppRoutes {
           title: otpArgs?['title'] as String? ?? 'Verifica tu identidad',
           destination: otpArgs?['destination'] as String? ?? shell,
           email: otpArgs?['email'] as String?,
-          expectedCode: otpArgs?['code'] as String?,
         );
         break;
       case forgot:
@@ -91,7 +94,6 @@ class AppRoutes {
           title: 'Verifica tu correo electrónico',
           destination: newPassword,
           email: recoveryArgs?['email'] as String?,
-          expectedCode: recoveryArgs?['code'] as String?,
         );
         break;
       case newPassword:
@@ -116,7 +118,6 @@ class AppRoutes {
           registrationStep: true,
           returnToLogin: regArgs?['returnToLogin'] as bool? ?? false,
           email: regArgs?['email'] as String?,
-          expectedCode: regArgs?['code'] as String?,
         );
         break;
       case notifications:
@@ -149,7 +150,7 @@ class AppRoutes {
         break;
       case caseDetail:
       case m13CaseDetail:
-        page = const CaseDetailLexScreen();
+        page = const CaseDetailScreen();
         break;
       case documents:
       case m14Documents:
@@ -161,26 +162,50 @@ class AppRoutes {
         break;
       case chat:
       case m17Chat:
-        page = const ChatScreenLex();
+        page = const ChatScreen();
         break;
       case chatbot:
         page = const ChatbotScreen();
         break;
       case waitingRoom:
       case m18aWaitingRoom:
+        final waitingArgs = settings.arguments;
         page = WaitingRoomScreen(
-          video: settings.arguments is bool ? settings.arguments as bool : true,
+          video: waitingArgs is bool
+              ? waitingArgs
+              : waitingArgs is Map
+              ? waitingArgs['video'] as bool? ?? true
+              : true,
+          caseId: waitingArgs is Map
+              ? int.tryParse(
+                  (waitingArgs['caseId'] ?? waitingArgs['idCaso'])
+                          ?.toString() ??
+                      '',
+                )
+              : null,
+          meetingLink: waitingArgs is Map
+              ? (waitingArgs['enlaceReunion'] ?? waitingArgs['meetingLink'])
+                    ?.toString()
+              : null,
         );
         break;
       case videoCall:
       case m18VideoCall:
+        final videoArgs = settings.arguments;
         page = VideoCallScreen(
-          video: settings.arguments is bool ? settings.arguments as bool : true,
+          video: videoArgs is bool
+              ? videoArgs
+              : videoArgs is Map
+              ? videoArgs['video'] as bool? ?? true
+              : true,
         );
         break;
       case paymentMethods:
       case m20PaymentMethods:
         page = const PaymentMethodsScreen();
+        break;
+      case appointment:
+        page = const AppointmentScreen();
         break;
       case security:
       case m21Security:

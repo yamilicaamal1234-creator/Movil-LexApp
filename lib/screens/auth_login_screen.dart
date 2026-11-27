@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/theme/app_colors.dart';
+import '../services/google_sign_in_service.dart';
 import 'auth_register_screen.dart';
 import 'main_screen.dart';
 
@@ -11,6 +12,34 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   bool obscure = true;
+  bool googleLoading = false;
+
+  Future<void> _continueWithGoogle() async {
+    setState(() => googleLoading = true);
+    try {
+      final account = await GoogleSignInService.signIn();
+      if (!mounted || account == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Google confirmó ${account.email}, pero el backend actual no ofrece '
+            'un endpoint para iniciar sesión o registrar cuentas con Google. '
+            'No se inició una sesión de LexApp.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.red,
+          content: Text(error.toString()),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => googleLoading = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -124,14 +153,16 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 14),
               OutlinedButton.icon(
-                onPressed: () {},
+                onPressed: googleLoading ? null : _continueWithGoogle,
                 icon: Icon(
                   Icons.g_mobiledata_rounded,
                   size: 28,
                   color: AppColors.textPrimary,
                 ),
                 label: Text(
-                  'Continuar con Google',
+                  googleLoading
+                      ? 'Conectando con Google...'
+                      : 'Continuar con Google',
                   style: TextStyle(
                     color: AppColors.textPrimary,
                     fontWeight: FontWeight.w700,

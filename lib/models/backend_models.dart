@@ -2,23 +2,23 @@ class BackendUser {
   final int idUsuario;
   final String email;
   final String tipoUsuario;
-  final bool estaActivo;
-  final bool emailVerificado;
+  final int idPerfil;
+  final String? estadoVerificacion;
 
   const BackendUser({
     required this.idUsuario,
     required this.email,
     required this.tipoUsuario,
-    required this.estaActivo,
-    required this.emailVerificado,
+    required this.idPerfil,
+    this.estadoVerificacion,
   });
 
   factory BackendUser.fromJson(Map<String, dynamic> json) => BackendUser(
-    idUsuario: _int(json['id_usuario']),
-    email: _string(json['email']),
-    tipoUsuario: _string(json['tipo_usuario']),
-    estaActivo: json['esta_activo'] == true,
-    emailVerificado: json['email_verificado'] == true,
+    idUsuario: _int(_value(json, 'idUsuario')),
+    email: _string(_value(json, 'email')),
+    tipoUsuario: _string(_value(json, 'tipoUsuario')),
+    idPerfil: _int(_value(json, 'idPerfil')),
+    estadoVerificacion: _nullableString(_value(json, 'estadoVerificacion')),
   );
 }
 
@@ -64,54 +64,341 @@ class BackendClient {
 
 class BackendCase {
   final int idCaso;
+  final int idCliente;
+  final String nombreCliente;
+  final int idAbogado;
+  final String nombreAbogado;
+  final String titulo;
+  final String estadoCaso;
+  final int? costoTotalCentavos;
+  final int? progresoPorcentaje;
+  final DateTime fechaCreacion;
+
+  const BackendCase({
+    required this.idCaso,
+    required this.idCliente,
+    required this.nombreCliente,
+    required this.idAbogado,
+    required this.nombreAbogado,
+    required this.titulo,
+    required this.estadoCaso,
+    this.costoTotalCentavos,
+    this.progresoPorcentaje,
+    required this.fechaCreacion,
+  });
+
+  factory BackendCase.fromJson(Map<String, dynamic> json) => BackendCase(
+    idCaso: _int(_value(json, 'idCaso')),
+    idCliente: _int(_value(json, 'idCliente')),
+    nombreCliente: _string(_value(json, 'nombreCliente')),
+    idAbogado: _int(_value(json, 'idAbogado')),
+    nombreAbogado: _string(_value(json, 'nombreAbogado')),
+    titulo: _string(_value(json, 'titulo')),
+    estadoCaso: _string(_value(json, 'estadoCaso')),
+    costoTotalCentavos: _value(json, 'costoTotalCentavos') == null
+        ? null
+        : _int(_value(json, 'costoTotalCentavos')),
+    progresoPorcentaje: _value(json, 'progresoPorcentaje') == null
+        ? null
+        : _int(_value(json, 'progresoPorcentaje')),
+    fechaCreacion: _date(_value(json, 'fechaCreacion')),
+  );
+
+  double? get costoTotalPesos =>
+      costoTotalCentavos == null ? null : costoTotalCentavos! / 100;
+}
+
+class BackendCaseDetail {
+  final int idCaso;
+  final int idCliente;
+  final String nombreCliente;
+  final String? emailCliente;
+  final String? telefonoCliente;
+  final int idAbogado;
+  final String nombreAbogado;
+  final String? emailAbogado;
+  final String? telefonoAbogado;
   final String titulo;
   final String? descripcion;
   final String estadoCaso;
   final int? costoTotalCentavos;
+  final int? progresoPorcentaje;
+  final DateTime fechaCreacion;
+  final DateTime updatedAt;
+  final int totalDocumentos;
+  final int totalMensajes;
+  final int totalCitas;
+  final int totalFacturas;
 
-  const BackendCase({
+  const BackendCaseDetail({
     required this.idCaso,
+    required this.idCliente,
+    required this.nombreCliente,
+    this.emailCliente,
+    this.telefonoCliente,
+    required this.idAbogado,
+    required this.nombreAbogado,
+    this.emailAbogado,
+    this.telefonoAbogado,
     required this.titulo,
     this.descripcion,
     required this.estadoCaso,
     this.costoTotalCentavos,
+    this.progresoPorcentaje,
+    required this.fechaCreacion,
+    required this.updatedAt,
+    required this.totalDocumentos,
+    required this.totalMensajes,
+    required this.totalCitas,
+    required this.totalFacturas,
   });
 
-  factory BackendCase.fromJson(Map<String, dynamic> json) => BackendCase(
-    idCaso: _int(json['id_caso']),
-    titulo: _string(json['titulo']),
-    descripcion: _nullableString(json['descripcion']),
-    estadoCaso: _string(json['estado_caso']),
-    costoTotalCentavos: json['costo_total_centavos'] == null
-        ? null
-        : _int(json['costo_total_centavos']),
-  );
+  factory BackendCaseDetail.fromJson(Map<String, dynamic> json) =>
+      BackendCaseDetail(
+        idCaso: _int(_value(json, 'idCaso')),
+        idCliente: _int(_value(json, 'idCliente')),
+        nombreCliente: _string(_value(json, 'nombreCliente')),
+        emailCliente: _nullableString(_value(json, 'emailCliente')),
+        telefonoCliente: _nullableString(_value(json, 'telefonoCliente')),
+        idAbogado: _int(_value(json, 'idAbogado')),
+        nombreAbogado: _string(_value(json, 'nombreAbogado')),
+        emailAbogado: _nullableString(_value(json, 'emailAbogado')),
+        telefonoAbogado: _nullableString(_value(json, 'telefonoAbogado')),
+        titulo: _string(_value(json, 'titulo')),
+        descripcion: _nullableString(_value(json, 'descripcion')),
+        estadoCaso: _string(_value(json, 'estadoCaso')),
+        costoTotalCentavos: _optionalInt(_value(json, 'costoTotalCentavos')),
+        progresoPorcentaje: _optionalInt(_value(json, 'progresoPorcentaje')),
+        fechaCreacion: _date(_value(json, 'fechaCreacion')),
+        updatedAt: _date(_value(json, 'updatedAt')),
+        totalDocumentos: _int(_value(json, 'totalDocumentos')),
+        totalMensajes: _int(_value(json, 'totalMensajes')),
+        totalCitas: _int(_value(json, 'totalCitas')),
+        totalFacturas: _int(_value(json, 'totalFacturas')),
+      );
+
+  double? get costoTotalPesos =>
+      costoTotalCentavos == null ? null : costoTotalCentavos! / 100;
+}
+
+class BackendDashboard {
+  final int total;
+  final int pagina;
+  final int tamanoPagina;
+  final int totalPaginas;
+  final List<BackendDashboardCase> expedientes;
+  final int totalAbiertos;
+  final int totalEnProgreso;
+  final int totalCerrados;
+  final int totalCancelados;
+
+  const BackendDashboard({
+    required this.total,
+    required this.pagina,
+    required this.tamanoPagina,
+    required this.totalPaginas,
+    required this.expedientes,
+    required this.totalAbiertos,
+    required this.totalEnProgreso,
+    required this.totalCerrados,
+    required this.totalCancelados,
+  });
+
+  factory BackendDashboard.fromJson(Map<String, dynamic> json) =>
+      BackendDashboard(
+        total: _int(_value(json, 'total')),
+        pagina: _int(_value(json, 'pagina')),
+        tamanoPagina: _int(_value(json, 'tamanoPagina')),
+        totalPaginas: _int(_value(json, 'totalPaginas')),
+        expedientes: _objects(
+          _value(json, 'expedientes'),
+        ).map(BackendDashboardCase.fromJson).toList(),
+        totalAbiertos: _int(_value(json, 'totalAbiertos')),
+        totalEnProgreso: _int(_value(json, 'totalEnProgreso')),
+        totalCerrados: _int(_value(json, 'totalCerrados')),
+        totalCancelados: _int(_value(json, 'totalCancelados')),
+      );
+}
+
+class BackendDashboardCase {
+  final int idCaso;
+  final String titulo;
+  final String estadoCaso;
+  final int progresoPorcentaje;
+  final String nombreContraparte;
+  final DateTime fechaCreacion;
+  final DateTime ultimaActualizacion;
+  final int mensajesNoLeidos;
+  final int totalDocumentos;
+  final int totalCitas;
+  final int costoTotalCentavos;
+  final int facturasPendientesCentavos;
+  final BackendNextAppointment? proximaCita;
+
+  const BackendDashboardCase({
+    required this.idCaso,
+    required this.titulo,
+    required this.estadoCaso,
+    required this.progresoPorcentaje,
+    required this.nombreContraparte,
+    required this.fechaCreacion,
+    required this.ultimaActualizacion,
+    required this.mensajesNoLeidos,
+    required this.totalDocumentos,
+    required this.totalCitas,
+    required this.costoTotalCentavos,
+    required this.facturasPendientesCentavos,
+    this.proximaCita,
+  });
+
+  factory BackendDashboardCase.fromJson(Map<String, dynamic> json) =>
+      BackendDashboardCase(
+        idCaso: _int(_value(json, 'idCaso')),
+        titulo: _string(_value(json, 'titulo')),
+        estadoCaso: _string(_value(json, 'estadoCaso')),
+        progresoPorcentaje: _int(_value(json, 'progresoPorcentaje')),
+        nombreContraparte: _string(_value(json, 'nombreContraparte')),
+        fechaCreacion: _date(_value(json, 'fechaCreacion')),
+        ultimaActualizacion: _date(_value(json, 'ultimaActualizacion')),
+        mensajesNoLeidos: _int(_value(json, 'mensajesNoLeidos')),
+        totalDocumentos: _int(_value(json, 'totalDocumentos')),
+        totalCitas: _int(_value(json, 'totalCitas')),
+        costoTotalCentavos: _int(_value(json, 'costoTotalCentavos')),
+        facturasPendientesCentavos: _int(
+          _value(json, 'facturasPendientesCentavos'),
+        ),
+        proximaCita: _value(json, 'proximaCita') is Map
+            ? BackendNextAppointment.fromJson(
+                Map<String, dynamic>.from(_value(json, 'proximaCita') as Map),
+              )
+            : null,
+      );
+
+  double get costoTotalPesos => costoTotalCentavos / 100;
+  double get facturasPendientesPesos => facturasPendientesCentavos / 100;
+}
+
+class BackendNextAppointment {
+  final int idCita;
+  final DateTime fechaHoraInicio;
+  final String? modalidad;
+  final String estadoCita;
+
+  const BackendNextAppointment({
+    required this.idCita,
+    required this.fechaHoraInicio,
+    this.modalidad,
+    required this.estadoCita,
+  });
+
+  factory BackendNextAppointment.fromJson(Map<String, dynamic> json) =>
+      BackendNextAppointment(
+        idCita: _int(_value(json, 'idCita')),
+        fechaHoraInicio: _date(_value(json, 'fechaHoraInicio')),
+        modalidad: _nullableString(_value(json, 'modalidad')),
+        estadoCita: _string(_value(json, 'estadoCita')),
+      );
+}
+
+class BackendTimeline {
+  final int idCaso;
+  final String tituloCaso;
+  final List<BackendTimelineEvent> eventos;
+
+  const BackendTimeline({
+    required this.idCaso,
+    required this.tituloCaso,
+    required this.eventos,
+  });
+
+  factory BackendTimeline.fromJson(Map<String, dynamic> json) =>
+      BackendTimeline(
+        idCaso: _int(_value(json, 'idCaso')),
+        tituloCaso: _string(_value(json, 'tituloCaso')),
+        eventos: _objects(
+          _value(json, 'eventos'),
+        ).map(BackendTimelineEvent.fromJson).toList(),
+      );
+}
+
+class BackendTimelineEvent {
+  final String tipoEvento;
+  final int idEvento;
+  final DateTime fechaHora;
+  final String descripcion;
+  final dynamic metadata;
+
+  const BackendTimelineEvent({
+    required this.tipoEvento,
+    required this.idEvento,
+    required this.fechaHora,
+    required this.descripcion,
+    this.metadata,
+  });
+
+  factory BackendTimelineEvent.fromJson(Map<String, dynamic> json) =>
+      BackendTimelineEvent(
+        tipoEvento: _string(_value(json, 'tipoEvento')),
+        idEvento: _int(_value(json, 'idEvento')),
+        fechaHora: _date(_value(json, 'fechaHora')),
+        descripcion: _string(_value(json, 'descripcion')),
+        metadata: _value(json, 'metadata'),
+      );
 }
 
 class BackendMessage {
   final int idMensaje;
   final int idCaso;
   final int idRemitente;
+  final String nombreRemitente;
   final String mensajeTexto;
   final DateTime fechaHora;
+  final bool leido;
+  final String? tipoMensaje;
+  final String? archivoUrl;
+  final String? archivoNombre;
 
   const BackendMessage({
     required this.idMensaje,
     required this.idCaso,
     required this.idRemitente,
+    required this.nombreRemitente,
     required this.mensajeTexto,
     required this.fechaHora,
+    required this.leido,
+    this.tipoMensaje,
+    this.archivoUrl,
+    this.archivoNombre,
   });
 
   factory BackendMessage.fromJson(Map<String, dynamic> json) => BackendMessage(
-    idMensaje: _int(json['id_mensaje']),
-    idCaso: _int(json['id_caso']),
-    idRemitente: _int(json['id_remitente']),
-    mensajeTexto: _string(json['mensaje_texto']),
-    fechaHora:
-        DateTime.tryParse(_string(json['fecha_hora']))?.toLocal() ??
-        DateTime.now(),
+    idMensaje: _int(_value(json, 'idMensaje')),
+    idCaso: _int(_value(json, 'idCaso')),
+    idRemitente: _int(_value(json, 'idRemitente')),
+    nombreRemitente: _string(_value(json, 'nombreRemitente')),
+    mensajeTexto: _string(_value(json, 'mensajeTexto')),
+    fechaHora: _date(_value(json, 'fechaHora')).toLocal(),
+    leido: _value(json, 'leido') == true,
+    tipoMensaje: _nullableString(_value(json, 'tipoMensaje')),
+    archivoUrl: _nullableString(_value(json, 'archivoUrl')),
+    archivoNombre: _nullableString(_value(json, 'archivoNombre')),
   );
+}
+
+class BackendUnreadMessages {
+  final int idCaso;
+  final int totalNoLeidos;
+
+  const BackendUnreadMessages({
+    required this.idCaso,
+    required this.totalNoLeidos,
+  });
+
+  factory BackendUnreadMessages.fromJson(Map<String, dynamic> json) =>
+      BackendUnreadMessages(
+        idCaso: _int(_value(json, 'idCaso')),
+        totalNoLeidos: _int(_value(json, 'totalNoLeidos')),
+      );
 }
 
 class BackendDocument {
@@ -120,6 +407,7 @@ class BackendDocument {
   final String nombreArchivo;
   final String rutaArchivo;
   final String? tipoDocumento;
+  final DateTime fechaSubida;
 
   const BackendDocument({
     required this.idDocumento,
@@ -127,21 +415,191 @@ class BackendDocument {
     required this.nombreArchivo,
     required this.rutaArchivo,
     this.tipoDocumento,
+    required this.fechaSubida,
   });
 
   factory BackendDocument.fromJson(Map<String, dynamic> json) =>
       BackendDocument(
-        idDocumento: _int(json['id_documento']),
-        idCaso: _int(json['id_caso']),
-        nombreArchivo: _string(json['nombre_archivo']),
-        rutaArchivo: _string(json['ruta_archivo']),
-        tipoDocumento: _nullableString(json['tipo_documento']),
+        idDocumento: _int(_value(json, 'idDocumento')),
+        idCaso: _int(_value(json, 'idCaso')),
+        nombreArchivo: _string(_value(json, 'nombreArchivo')),
+        rutaArchivo: _string(_value(json, 'rutaArchivo')),
+        tipoDocumento: _nullableString(_value(json, 'tipoDocumento')),
+        fechaSubida: _date(_value(json, 'fechaSubida')),
       );
+}
+
+class BackendContract {
+  final int idContrato;
+  final int idCaso;
+  final String textoContrato;
+  final DateTime? fechaFirma;
+  final String estadoContrato;
+  final bool firmadoCliente;
+  final String? firmaHash;
+
+  const BackendContract({
+    required this.idContrato,
+    required this.idCaso,
+    required this.textoContrato,
+    this.fechaFirma,
+    required this.estadoContrato,
+    required this.firmadoCliente,
+    this.firmaHash,
+  });
+
+  factory BackendContract.fromJson(Map<String, dynamic> json) =>
+      BackendContract(
+        idContrato: _int(_value(json, 'idContrato')),
+        idCaso: _int(_value(json, 'idCaso')),
+        textoContrato: _string(_value(json, 'textoContrato')),
+        fechaFirma: _optionalDate(_value(json, 'fechaFirma')),
+        estadoContrato: _string(_value(json, 'estadoContrato')),
+        firmadoCliente: _value(json, 'firmadoCliente') == true,
+        firmaHash: _nullableString(_value(json, 'firmaHash')),
+      );
+}
+
+class BackendPayment {
+  final int idPago;
+  final int idCaso;
+  final int idCliente;
+  final double monto;
+  final String metodoPago;
+  final String referenciaTransaccion;
+  final String estado;
+  final DateTime fechaPago;
+
+  const BackendPayment({
+    required this.idPago,
+    required this.idCaso,
+    required this.idCliente,
+    required this.monto,
+    required this.metodoPago,
+    required this.referenciaTransaccion,
+    required this.estado,
+    required this.fechaPago,
+  });
+
+  factory BackendPayment.fromJson(Map<String, dynamic> json) => BackendPayment(
+    idPago: _int(_value(json, 'idPago')),
+    idCaso: _int(_value(json, 'idCaso')),
+    idCliente: _int(_value(json, 'idCliente')),
+    monto: _double(_value(json, 'monto')),
+    metodoPago: _string(_value(json, 'metodoPago')),
+    referenciaTransaccion: _string(
+      _value(json, 'referenciaTransaccion') ?? _value(json, 'referencia'),
+    ),
+    estado: _string(_value(json, 'estado')),
+    fechaPago: _date(_value(json, 'fechaPago')),
+  );
+}
+
+class BackendAppointment {
+  final int idCita;
+  final int idCaso;
+  final int idCliente;
+  final int idAbogado;
+  final DateTime fechaHora;
+  final String? modalidad;
+  final String? enlaceReunion;
+  final String estadoCita;
+
+  const BackendAppointment({
+    required this.idCita,
+    required this.idCaso,
+    required this.idCliente,
+    required this.idAbogado,
+    required this.fechaHora,
+    this.modalidad,
+    this.enlaceReunion,
+    required this.estadoCita,
+  });
+
+  factory BackendAppointment.fromJson(Map<String, dynamic> json) =>
+      BackendAppointment(
+        idCita: _int(_value(json, 'idCita')),
+        idCaso: _int(_value(json, 'idCaso')),
+        idCliente: _int(_value(json, 'idCliente')),
+        idAbogado: _int(_value(json, 'idAbogado')),
+        fechaHora: _date(
+          _value(json, 'fechaHora') ?? _value(json, 'fechaHoraInicio'),
+        ),
+        modalidad: _nullableString(_value(json, 'modalidad')),
+        enlaceReunion: _nullableString(_value(json, 'enlaceReunion')),
+        estadoCita: _string(_value(json, 'estadoCita')),
+      );
+}
+
+class BackendReview {
+  final int idResena;
+  final int idCaso;
+  final int idCliente;
+  final int idAbogado;
+  final int calificacion;
+  final String comentario;
+  final DateTime fechaCreacion;
+
+  const BackendReview({
+    required this.idResena,
+    required this.idCaso,
+    required this.idCliente,
+    required this.idAbogado,
+    required this.calificacion,
+    required this.comentario,
+    required this.fechaCreacion,
+  });
+
+  factory BackendReview.fromJson(Map<String, dynamic> json) => BackendReview(
+    idResena: _int(_value(json, 'idResena')),
+    idCaso: _int(_value(json, 'idCaso')),
+    idCliente: _int(_value(json, 'idCliente')),
+    idAbogado: _int(_value(json, 'idAbogado')),
+    calificacion: _int(_value(json, 'calificacion')),
+    comentario: _string(_value(json, 'comentario')),
+    fechaCreacion: _date(_value(json, 'fechaCreacion')),
+  );
+}
+
+dynamic _value(Map<String, dynamic> json, String property) =>
+    json[property] ??
+    json['${property[0].toUpperCase()}${property.substring(1)}'] ??
+    json[_snakeCase(property)];
+
+String _snakeCase(String value) => value.replaceAllMapped(
+  RegExp(r'[A-Z]'),
+  (match) => '_${match[0]!.toLowerCase()}',
+);
+
+List<Map<String, dynamic>> _objects(dynamic value) {
+  if (value is! List) return const [];
+  return value
+      .whereType<Map>()
+      .map((item) => Map<String, dynamic>.from(item))
+      .toList();
 }
 
 int _int(dynamic value) {
   if (value is int) return value;
+  if (value is num) return value.toInt();
   return int.tryParse(value?.toString() ?? '') ?? 0;
+}
+
+double _double(dynamic value) {
+  if (value is num) return value.toDouble();
+  return double.tryParse(value?.toString() ?? '') ?? 0;
+}
+
+int? _optionalInt(dynamic value) => value == null ? null : _int(value);
+
+DateTime? _optionalDate(dynamic value) => value == null ? null : _date(value);
+
+DateTime _date(dynamic value) {
+  final parsed = DateTime.tryParse(value?.toString() ?? '');
+  if (parsed == null) {
+    throw FormatException('Fecha de respuesta inválida: $value');
+  }
+  return parsed;
 }
 
 String _string(dynamic value) => value?.toString() ?? '';

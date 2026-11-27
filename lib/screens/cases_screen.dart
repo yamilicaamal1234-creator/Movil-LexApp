@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../core/routes/app_routes.dart';
 import '../core/theme/app_colors.dart';
 import '../services/api_service.dart';
+import '../services/backend_repository.dart';
+import '../models/backend_models.dart';
 
 class CasesScreen extends StatefulWidget {
   const CasesScreen({super.key});
@@ -9,53 +12,17 @@ class CasesScreen extends StatefulWidget {
   State<CasesScreen> createState() => _CasesScreenState();
 }
 
-class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStateMixin {
+class _CasesScreenState extends State<CasesScreen>
+    with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   final TextEditingController _searchController = TextEditingController();
 
   List<Map<String, dynamic>> _solicitudes = [];
   List<Map<String, dynamic>> _propuestas = [];
+  List<BackendDashboardCase> _cases = [];
   bool _loading = false;
+  bool _authenticationRequired = false;
   String? _error;
-
-  final List<Map<String, dynamic>> _mockActiveCases = [
-    {
-      'numero': '#LX-2024-8841',
-      'area': 'Derecho Civil',
-      'asunto': 'Revisión cláusula de penalización en contrato de alquiler comercial',
-      'abogado': 'Dra. Sofía Valenzuela',
-      'progreso': 0.50,
-      'estado': 'Cita hoy 17:00 hs',
-      'color': AppColors.emerald,
-    },
-    {
-      'numero': '#1024',
-      'area': 'Derecho Familiar',
-      'asunto': 'Convenio regulador de guarda y custodia compartida',
-      'abogado': 'Dr. Alejandro Prieto',
-      'progreso': 0.60,
-      'estado': 'En negociación',
-      'color': AppColors.orange,
-    },
-    {
-      'numero': '#LX-2024-7910',
-      'area': 'Derecho Laboral',
-      'asunto': 'Impugnación de despido improcedente',
-      'abogado': 'Dr. Marcos Alarcón',
-      'progreso': 0.25,
-      'estado': 'Activo',
-      'color': AppColors.blue,
-    },
-    {
-      'numero': '#LX-2023-5120',
-      'area': 'Derecho Bancario',
-      'asunto': 'Reclamación cláusula suelo',
-      'abogado': 'Dra. Valentina Cordero',
-      'progreso': 1.00,
-      'estado': 'Finalizado con éxito',
-      'color': AppColors.slate,
-    },
-  ];
 
   @override
   void initState() {
@@ -75,9 +42,25 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
     setState(() {
       _loading = true;
       _error = null;
+      _authenticationRequired = false;
     });
 
     try {
+      if (!await ApiService().isLoggedIn()) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _authenticationRequired = true;
+          _cases = [];
+          _solicitudes = [];
+          _propuestas = [];
+        });
+        return;
+      }
+
+      if (!mounted) return;
+      final repository = context.read<BackendRepository>();
+      final cases = await repository.getAllDashboardCases();
       // 1. GET /api/solicitudes-caso/mis-solicitudes (o solicitudes-mias)
       final solicitudes = await ApiService().listarMisSolicitudesCaso();
 
@@ -86,6 +69,7 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
 
       if (!mounted) return;
       setState(() {
+        _cases = cases;
         _solicitudes = solicitudes;
         _propuestas = propuestas;
         _loading = false;
@@ -110,8 +94,11 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
   Future<void> _evaluarPropuesta(int idPropuesta, bool aceptar) async {
     setState(() => _loading = true);
     try {
-      // PUT /api/propuestas/{id}
-      final res = await ApiService().evaluarPropuesta(idPropuesta, aceptar: aceptar);
+      // POST /api/propuestas/{id}/aceptar o /rechazar
+      final res = await ApiService().evaluarPropuesta(
+        idPropuesta,
+        aceptar: aceptar,
+      );
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -119,7 +106,9 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
           (p) => (p['idPropuesta'] ?? p['IdPropuesta']) == idPropuesta,
         );
         if (index != -1) {
-          _propuestas[index]['estadoPropuesta'] = aceptar ? 'aceptada' : 'rechazada';
+          _propuestas[index]['estadoPropuesta'] = aceptar
+              ? 'aceptada'
+              : 'rechazada';
         }
       });
 
@@ -129,7 +118,9 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
           behavior: SnackBarBehavior.floating,
           content: Text(
             res['mensaje']?.toString() ??
-                (aceptar ? 'Propuesta aceptada con éxito.' : 'Propuesta rechazada.'),
+                (aceptar
+                    ? 'Propuesta aceptada con éxito.'
+                    : 'Propuesta rechazada.'),
           ),
         ),
       );
@@ -154,9 +145,9 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
         title: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Expedientes y Solicitudes', style: TextStyle(fontWeight: FontWeight.w800)),
+            Text('Mis casos', style: TextStyle(fontWeight: FontWeight.w800)),
             Text(
-              'Gestión de casos, solicitudes y propuestas',
+              'Expedientes, solicitudes y propuestas',
               style: TextStyle(fontSize: 12, color: AppColors.slate),
             ),
           ],
@@ -197,7 +188,7 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
           indicatorColor: AppColors.emerald,
           indicatorWeight: 3,
           tabs: [
-            const Tab(text: 'Casos activos'),
+            Tab(text: 'Casos activos (${_activeCases.length})'),
             Tab(text: 'Solicitudes (${_solicitudes.length})'),
             Tab(text: 'Propuestas (${_propuestas.length})'),
           ],
@@ -207,6 +198,23 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
           ? const Center(
               child: CircularProgressIndicator(
                 valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF00B87B)),
+              ),
+            )
+          : _error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    ElevatedButton(
+                      onPressed: _cargarDatos,
+                      child: const Text('Reintentar'),
+                    ),
+                  ],
+                ),
               ),
             )
           : TabBarView(
@@ -221,16 +229,48 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
   }
 
   // -------------------------------------------------------------
-  // TAB 1: Casos Activos (M13 - Mock Reactivo)
+  // TAB 1: Casos activos del cliente
   // -------------------------------------------------------------
   Widget _buildActiveCasesTab() {
+    if (_authenticationRequired) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.lock_outline, size: 48, color: AppColors.slate),
+            const SizedBox(height: 12),
+            const Text('Inicia sesión para consultar tus expedientes.'),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: () => Navigator.pushNamedAndRemoveUntil(
+                context,
+                AppRoutes.login,
+                (_) => false,
+              ),
+              child: const Text('Iniciar sesión'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final activeCases = _activeCases;
+    if (activeCases.isEmpty) {
+      return const Center(
+        child: Text(
+          'No tienes casos activos.',
+          style: TextStyle(color: AppColors.slate),
+        ),
+      );
+    }
     return ListView.builder(
       padding: const EdgeInsets.all(16),
-      itemCount: _mockActiveCases.length,
+      itemCount: activeCases.length,
       itemBuilder: (context, index) {
-        final item = _mockActiveCases[index];
-        final color = item['color'] as Color;
-        final progress = item['progreso'] as double;
+        final item = activeCases[index];
+        final progress = (item.progresoPorcentaje / 100)
+            .clamp(0.0, 1.0)
+            .toDouble();
         return Card(
           margin: const EdgeInsets.only(bottom: 12),
           child: Padding(
@@ -242,7 +282,7 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                   children: [
                     Expanded(
                       child: Text(
-                        item['numero'] as String,
+                        'Expediente #${item.idCaso}',
                         style: const TextStyle(
                           color: AppColors.emerald,
                           fontWeight: FontWeight.w800,
@@ -250,15 +290,18 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
                       decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.12),
+                        color: AppColors.emerald.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
-                        item['estado'] as String,
-                        style: TextStyle(
-                          color: color,
+                        item.estadoCaso.replaceAll('_', ' ').toUpperCase(),
+                        style: const TextStyle(
+                          color: AppColors.emerald,
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
                         ),
@@ -268,17 +311,15 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  item['area'] as String,
-                  style: const TextStyle(color: AppColors.slate, fontSize: 12),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  item['asunto'] as String,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  item.titulo,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  item['abogado'] as String,
+                  'Contraparte: ${item.nombreContraparte}',
                   style: const TextStyle(color: AppColors.slate),
                 ),
                 const SizedBox(height: 12),
@@ -292,13 +333,17 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${(progress * 100).round()}% completado',
+                  '${item.progresoPorcentaje}% completado',
                   style: const TextStyle(fontSize: 11, color: AppColors.slate),
                 ),
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
-                    onPressed: () => Navigator.pushNamed(context, AppRoutes.caseDetail),
+                    onPressed: () => Navigator.pushNamed(
+                      context,
+                      AppRoutes.caseDetail,
+                      arguments: item.idCaso,
+                    ),
                     child: const Text(
                       'Ver expediente ->',
                       style: TextStyle(
@@ -316,6 +361,11 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
     );
   }
 
+  List<BackendDashboardCase> get _activeCases => _cases.where((caseItem) {
+    final state = caseItem.estadoCaso.toLowerCase().replaceAll('_', '');
+    return state != 'cerrado' && state != 'cancelado';
+  }).toList();
+
   // -------------------------------------------------------------
   // TAB 2: Solicitudes de Caso (GET /api/solicitudes-caso/mis-solicitudes)
   // -------------------------------------------------------------
@@ -329,7 +379,10 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
             const SizedBox(height: 12),
             const Text(
               'No tienes solicitudes de caso registradas.',
-              style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.slate),
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppColors.slate,
+              ),
             ),
             const SizedBox(height: 12),
             ElevatedButton(
@@ -350,10 +403,19 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
         itemBuilder: (context, i) {
           final item = _solicitudes[i];
           final id = item['idSolicitud'] ?? item['IdSolicitud'] ?? '-';
-          final titulo = item['titulo'] ?? item['Titulo'] ?? 'Solicitud de Asesoría';
-          final abogado = item['nombreAbogado'] ?? item['NombreAbogado'] ?? 'Abogado asignado';
-          final desc = item['descripcionProblema'] ?? item['DescripcionProblema'] ?? '';
-          final estado = (item['estadoSolicitud'] ?? item['EstadoSolicitud'] ?? 'pendiente').toString();
+          final titulo =
+              item['titulo'] ?? item['Titulo'] ?? 'Solicitud de Asesoría';
+          final abogado =
+              item['nombreAbogado'] ??
+              item['NombreAbogado'] ??
+              'Abogado asignado';
+          final desc =
+              item['descripcionProblema'] ?? item['DescripcionProblema'] ?? '';
+          final estado =
+              (item['estadoSolicitud'] ??
+                      item['EstadoSolicitud'] ??
+                      'pendiente')
+                  .toString();
 
           return Card(
             margin: const EdgeInsets.only(bottom: 12),
@@ -373,7 +435,10 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.emerald.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(20),
@@ -392,10 +457,16 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                   const SizedBox(height: 8),
                   Text(
                     titulo,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                   const SizedBox(height: 4),
-                  Text('Abogado: $abogado', style: const TextStyle(color: AppColors.slate)),
+                  Text(
+                    'Abogado: $abogado',
+                    style: const TextStyle(color: AppColors.slate),
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     desc,
@@ -421,11 +492,18 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.assignment_turned_in_outlined, size: 54, color: AppColors.slate),
+            const Icon(
+              Icons.assignment_turned_in_outlined,
+              size: 54,
+              color: AppColors.slate,
+            ),
             const SizedBox(height: 12),
             const Text(
               'No tienes propuestas recibidas por el momento.',
-              style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.slate),
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppColors.slate,
+              ),
             ),
             const SizedBox(height: 8),
             const Text(
@@ -449,13 +527,20 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
           final id = (p['idPropuesta'] ?? p['IdPropuesta'] ?? 0) as int;
           final titulo = p['titulo'] ?? p['Titulo'] ?? 'Propuesta de Servicios';
           final abogado = p['nombreAbogado'] ?? p['NombreAbogado'] ?? 'Abogado';
-          final desc = p['descripcionServicios'] ?? p['DescripcionServicios'] ?? '';
-          final costo = (p['costoEstimadoMxn'] as num?)?.toDouble() ??
+          final desc =
+              p['descripcionServicios'] ?? p['DescripcionServicios'] ?? '';
+          final costo =
+              (p['costoEstimadoMxn'] as num?)?.toDouble() ??
               (((p['costoEstimadoCentavos'] ?? 0) as num).toDouble() / 100.0);
-          final dias = p['tiempoEstimadoDias'] ?? p['TiempoEstimadoDias'] ?? '-';
-          final estado = (p['estadoPropuesta'] ?? p['EstadoPropuesta'] ?? 'enviada').toString().toLowerCase();
+          final dias =
+              p['tiempoEstimadoDias'] ?? p['TiempoEstimadoDias'] ?? '-';
+          final estado =
+              (p['estadoPropuesta'] ?? p['EstadoPropuesta'] ?? 'enviada')
+                  .toString()
+                  .toLowerCase();
 
-          final bool isPending = estado.contains('enviada') || estado.contains('pendiente');
+          final bool isPending =
+              estado.contains('enviada') || estado.contains('pendiente');
 
           return Card(
             margin: const EdgeInsets.only(bottom: 12),
@@ -477,22 +562,31 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                       Chip(
                         label: Text(
                           estado.toUpperCase(),
-                          style: const TextStyle(fontSize: 10, color: Colors.white),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Colors.white,
+                          ),
                         ),
                         backgroundColor: estado.contains('acept')
                             ? AppColors.emerald
                             : estado.contains('rechaz')
-                                ? AppColors.red
-                                : AppColors.orange,
+                            ? AppColors.red
+                            : AppColors.orange,
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   Text(
                     titulo,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-                  Text('Abogado: $abogado', style: const TextStyle(color: AppColors.slate)),
+                  Text(
+                    'Abogado: $abogado',
+                    style: const TextStyle(color: AppColors.slate),
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     desc,
@@ -507,7 +601,13 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Costo estimado', style: TextStyle(color: AppColors.slate, fontSize: 11)),
+                          const Text(
+                            'Costo estimado',
+                            style: TextStyle(
+                              color: AppColors.slate,
+                              fontSize: 11,
+                            ),
+                          ),
                           Text(
                             '\$${costo.toStringAsFixed(2)} MXN',
                             style: const TextStyle(
@@ -521,7 +621,13 @@ class _CasesScreenState extends State<CasesScreen> with SingleTickerProviderStat
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          const Text('Tiempo de resolución', style: TextStyle(color: AppColors.slate, fontSize: 11)),
+                          const Text(
+                            'Tiempo de resolución',
+                            style: TextStyle(
+                              color: AppColors.slate,
+                              fontSize: 11,
+                            ),
+                          ),
                           Text(
                             '$dias días estimados',
                             style: const TextStyle(fontWeight: FontWeight.w700),

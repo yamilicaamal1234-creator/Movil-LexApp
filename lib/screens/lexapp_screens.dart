@@ -1,16 +1,23 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:camera/camera.dart';
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/routes/app_routes.dart';
+import '../core/constants/legal_documents.dart';
 import '../core/theme/app_colors.dart';
+import '../models/backend_models.dart';
+import '../services/backend_repository.dart';
 import '../services/app_data_service.dart';
 import '../services/api_service.dart';
+import '../services/google_sign_in_service.dart';
 import '../models/lexapp_models.dart';
 import '../widgets/document_viewer_modal.dart';
 import 'main_screen.dart';
@@ -339,7 +346,6 @@ class OtpScreen extends StatefulWidget {
   final bool registrationStep;
   final bool returnToLogin;
   final String? email;
-  final String? expectedCode;
 
   const OtpScreen({
     super.key,
@@ -348,7 +354,6 @@ class OtpScreen extends StatefulWidget {
     this.registrationStep = false,
     this.returnToLogin = false,
     this.email,
-    this.expectedCode,
   });
 
   @override
@@ -358,20 +363,16 @@ class OtpScreen extends StatefulWidget {
 class _OtpScreenState extends State<OtpScreen> {
   final controllers = List.generate(6, (_) => TextEditingController());
   final focusNodes = List.generate(6, (_) => FocusNode());
-  late String _activeCode;
   late String _email;
   int _secondsRemaining = 59;
   Timer? _timer;
   String? _error;
-  bool _notificationVisible = true;
   bool _verifying = false;
 
   @override
   void initState() {
     super.initState();
-    _activeCode =
-        widget.expectedCode ?? (100000 + Random().nextInt(900000)).toString();
-    _email = widget.email ?? 'fatimacanche92@gmail.com';
+    _email = widget.email?.trim() ?? '';
     _startTimer();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -444,78 +445,47 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Future<void> _resendCode() async {
-    final newCode = (100000 + Random().nextInt(900000)).toString();
-    setState(() {
-      _activeCode = newCode;
-      _error = null;
-      _notificationVisible = true;
-      for (final c in controllers) {
-        c.clear();
-      }
-    });
-    _startTimer();
-    focusNodes[0].requestFocus();
-
     try {
+      if (_email.isEmpty) {
+        throw StateError('No se recibió un correo para solicitar el código.');
+      }
       if (widget.registrationStep) {
         await ApiService().enviarCodigoVerificacion(_email);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.navy,
-            behavior: SnackBarBehavior.floating,
-            content: Text('Código de verificación enviado a $_email.'),
-          ),
-        );
       } else if (widget.destination == AppRoutes.newPassword) {
         await ApiService().solicitarPasswordReset(_email);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.navy,
-            behavior: SnackBarBehavior.floating,
-            content: Text('Código de seguridad enviado a $_email: $newCode'),
-          ),
-        );
       } else {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.navy,
-            behavior: SnackBarBehavior.floating,
-            content: Text('Código de seguridad enviado a $_email: $newCode'),
-          ),
-        );
+        throw StateError('Este flujo de verificación no está configurado.');
       }
-    } catch (e) {
       if (!mounted) return;
-      if (widget.registrationStep) {
-        final message = ApiService.parseError(e);
-        setState(() => _error = message);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.red,
-            behavior: SnackBarBehavior.floating,
-            content: Text(message),
-          ),
-        );
-        return;
-      }
+      setState(() {
+        _error = null;
+        for (final controller in controllers) {
+          controller.clear();
+        }
+      });
+      _startTimer();
+      focusNodes[0].requestFocus();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        const SnackBar(
           backgroundColor: AppColors.navy,
           behavior: SnackBarBehavior.floating,
-          content: Text('Nuevo código de seguridad (modo demo): $newCode'),
+          content: Text(
+            'Si la cuenta existe, recibirás un código en tu correo.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final message = ApiService.parseError(e);
+      setState(() => _error = message);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.red,
+          behavior: SnackBarBehavior.floating,
+          content: Text(message),
         ),
       );
     }
-  }
-
-  void _autoFillCode() {
-    for (int i = 0; i < 6; i++) {
-      controllers[i].text = _activeCode[i];
-    }
-    _verifyCode();
   }
 
   Future<void> _verifyCode() async {
@@ -531,15 +501,27 @@ class _OtpScreenState extends State<OtpScreen> {
     });
 
     try {
+      if (_email.isEmpty) {
+        throw StateError('No se recibió un correo para validar el código.');
+      }
       if (widget.registrationStep) {
-        // Validación con endpoint real POST /api/Verificacion/verificar
-        await ApiService().verificarCodigo(email: _email, codigo: entered);
+        final response = await ApiService().verificarCodigo(
+          email: _email,
+          codigo: entered,
+        );
+        if (response['exito'] == false || response['Exito'] == false) {
+          throw StateError(
+            (response['mensaje'] ?? response['Mensaje'] ?? 'Código inválido.')
+                .toString(),
+          );
+        }
       } else if (widget.destination == AppRoutes.newPassword) {
-        // Validación con endpoint real POST /api/PasswordReset/verificar (o restablecer)
         await ApiService().verificarPasswordReset(
           email: _email,
           codigo: entered,
         );
+      } else {
+        throw StateError('Este flujo de verificación no está configurado.');
       }
 
       if (!mounted) return;
@@ -569,49 +551,14 @@ class _OtpScreenState extends State<OtpScreen> {
           arguments: {'email': _email, 'code': entered},
         );
       } else {
-        // En registro, una vez validado, lleva al usuario al Inicio M06 (o Login)
         Navigator.pushNamedAndRemoveUntil(
           context,
-          widget.destination,
+          AppRoutes.login,
           (_) => false,
         );
       }
     } catch (e) {
       if (!mounted) return;
-      // Respaldo híbrido: si es el código generado en memoria o demo '123456'
-      if (!widget.registrationStep &&
-          (entered == _activeCode || entered == '123456')) {
-        setState(() => _verifying = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppColors.emerald,
-            behavior: SnackBarBehavior.floating,
-            content: Row(
-              children: [
-                Icon(Icons.check_circle, color: Colors.white),
-                SizedBox(width: 8),
-                Text('Código validado (Modo local)'),
-              ],
-            ),
-          ),
-        );
-        if (widget.destination == AppRoutes.newPassword) {
-          Navigator.pushNamedAndRemoveUntil(
-            context,
-            widget.destination,
-            (_) => false,
-            arguments: {'email': _email, 'code': entered},
-          );
-        } else {
-          Navigator.pushNamedAndRemoveUntil(
-            context,
-            widget.destination,
-            (_) => false,
-          );
-        }
-        return;
-      }
-
       setState(() {
         _verifying = false;
         _error = ApiService.parseError(e);
@@ -650,74 +597,6 @@ class _OtpScreenState extends State<OtpScreen> {
       padding: const EdgeInsets.all(24),
       child: Column(
         children: [
-          // Simulated Email notification banner
-          if (_notificationVisible && !widget.registrationStep)
-            Container(
-              margin: const EdgeInsets.only(bottom: 18),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: AppColors.emerald.withValues(alpha: 0.5),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.emerald.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.mark_email_read_outlined,
-                      color: AppColors.emerald,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Correo recibido • LexApp Security',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.emerald,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Código de verificación: $_activeCode',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: _autoFillCode,
-                    child: const Text(
-                      'Completar',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
           if (widget.registrationStep) ...[
             Row(
               children: List.generate(
@@ -737,7 +616,9 @@ class _OtpScreenState extends State<OtpScreen> {
             const SizedBox(height: 20),
           ],
           Text(
-            'Se envió un código temporal al correo ${_maskEmail(_email)}',
+            _email.isEmpty
+                ? 'No se recibió un correo electrónico para validar el código.'
+                : 'Ingresa el código enviado a ${_maskEmail(_email)}',
             textAlign: TextAlign.center,
             style: const TextStyle(color: AppColors.slate),
           ),
@@ -837,9 +718,7 @@ class ForgotPasswordScreen extends StatefulWidget {
 }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
-  final _controller = TextEditingController(
-    text: 'ricardo.hernandez@email.com',
-  );
+  final _controller = TextEditingController();
   bool _loading = false;
 
   @override
@@ -861,7 +740,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     setState(() => _loading = true);
 
     try {
-      // POST /api/PasswordReset/solicitar (o /api/Restablecer-contrasena/solicitar)
       await ApiService().solicitarPasswordReset(email);
       if (!mounted) return;
       setState(() => _loading = false);
@@ -893,23 +771,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           backgroundColor: AppColors.red,
           behavior: SnackBarBehavior.floating,
           content: Text(errorMsg),
-          action: SnackBarAction(
-            label: 'Continuar',
-            textColor: Colors.white,
-            onPressed: () {
-              final randomCode = (100000 + Random().nextInt(900000)).toString();
-              Navigator.pushNamed(
-                context,
-                AppRoutes.recoveryOtp,
-                arguments: {
-                  'email': email,
-                  'code': randomCode,
-                  'title': 'Verifica tu correo electrónico',
-                  'destination': AppRoutes.newPassword,
-                },
-              );
-            },
-          ),
         ),
       );
     }
@@ -1154,11 +1015,17 @@ class _NewPasswordScreenState extends State<NewPasswordScreen> {
 
     final args =
         ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
-    final email = args?['email'] as String? ?? 'ricardo.hernandez@email.com';
-    final code = args?['code'] as String? ?? '123456';
+    final email = args?['email'] as String?;
+    final code = args?['code'] as String?;
+    if (email == null || email.isEmpty || code == null || code.length != 6) {
+      setState(() {
+        _loading = false;
+        _error = 'Vuelve a verificar el código de recuperación.';
+      });
+      return;
+    }
 
     try {
-      // POST /api/PasswordReset/confirmar (o /api/Restablecer-contrasena/confirmar)
       await ApiService().confirmarPasswordReset(
         email: email,
         codigo: code,
@@ -1184,13 +1051,8 @@ class _NewPasswordScreenState extends State<NewPasswordScreen> {
         ),
       );
 
-      if (context.mounted) {
-        Navigator.pushNamedAndRemoveUntil(
-          context,
-          AppRoutes.login,
-          (_) => false,
-        );
-      }
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(context, AppRoutes.login, (_) => false);
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -1202,17 +1064,6 @@ class _NewPasswordScreenState extends State<NewPasswordScreen> {
           backgroundColor: AppColors.red,
           behavior: SnackBarBehavior.floating,
           content: Text(errorMsg),
-          action: SnackBarAction(
-            label: 'Omitir y entrar',
-            textColor: Colors.white,
-            onPressed: () {
-              Navigator.pushNamedAndRemoveUntil(
-                context,
-                AppRoutes.login,
-                (_) => false,
-              );
-            },
-          ),
         ),
       );
     }
@@ -1343,6 +1194,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscureConfirm = true;
   bool _accepted = false;
   bool _loading = false;
+  bool _googleLoading = false;
   String? _error;
 
   @override
@@ -1499,32 +1351,74 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  Future<void> _continueWithGoogle() async {
+    setState(() => _googleLoading = true);
+    try {
+      final account = await GoogleSignInService.signIn();
+      if (!mounted || account == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Google confirmó ${account.email}, pero el backend actual no ofrece '
+            'un endpoint para iniciar sesión o registrar cuentas con Google. '
+            'No se inició una sesión de LexApp.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.red,
+          content: Text(error.toString()),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _googleLoading = false);
+    }
+  }
+
   void _showLegal(String title) {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+      builder: (context) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.85,
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      title == 'Términos de Servicio'
+                          ? LegalDocuments.termsOfService
+                          : LegalDocuments.privacyPolicy,
+                      style: const TextStyle(height: 1.5),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cerrar'),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            const Text(
-              'Documento informativo de LexApp. Este contenido es una simulación de la política correspondiente.',
-            ),
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cerrar'),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -1962,7 +1856,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               const SizedBox(height: 14),
               OutlinedButton(
-                onPressed: () {},
+                onPressed: _googleLoading ? null : _continueWithGoogle,
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(52),
                   side: BorderSide(color: AppColors.line),
@@ -1974,17 +1868,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      'G',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.blue,
-                      ),
+                    const Icon(
+                      Icons.g_mobiledata,
+                      size: 28,
+                      color: AppColors.blue,
                     ),
                     SizedBox(width: 10),
                     Text(
-                      'Continuar con Google',
+                      _googleLoading
+                          ? 'Conectando con Google...'
+                          : 'Continuar con Google',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -2694,6 +2587,27 @@ class _ContractScreenState extends State<ContractScreen> {
   String selected = 'Videoconsulta telemática';
   bool _loading = false;
   String? _error;
+  int? _existingCaseId;
+  Future<BackendContract>? _contractFuture;
+  bool _routeChecked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_routeChecked) return;
+    _routeChecked = true;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map) {
+      _existingCaseId = int.tryParse(
+        (args['caseId'] ?? args['idCaso'])?.toString() ?? '',
+      );
+    }
+    if (_existingCaseId != null) {
+      _contractFuture = context.read<BackendRepository>().getContract(
+        _existingCaseId!,
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -2768,11 +2682,12 @@ class _ContractScreenState extends State<ContractScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final args =
-        ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
+    if (_existingCaseId != null) return _buildExistingContract();
+    final routeArguments = ModalRoute.of(context)?.settings.arguments;
+    final args = routeArguments is Map ? routeArguments : null;
     final lawyerName =
-        args?['nombreAbogado'] as String? ?? 'Dra. Sofía Valenzuela';
-    final idAbogado = (args?['idAbogado'] as int?) ?? 1;
+        args?['nombreAbogado']?.toString() ?? 'Dra. Sofía Valenzuela';
+    final idAbogado = int.tryParse(args?['idAbogado']?.toString() ?? '') ?? 1;
     final fee = (args?['tarifaRealMxn'] as num?)?.toDouble() ?? 65.0;
 
     return _Page(
@@ -2867,6 +2782,67 @@ class _ContractScreenState extends State<ContractScreen> {
       ),
     );
   }
+
+  Widget _buildExistingContract() => _Page(
+    title: 'Contrato del caso #$_existingCaseId',
+    child: FutureBuilder<BackendContract>(
+      future: _contractFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    ApiService.parseError(snapshot.error),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    onPressed: () => setState(
+                      () => _contractFuture = context
+                          .read<BackendRepository>()
+                          .getContract(_existingCaseId!),
+                    ),
+                    child: const Text('Reintentar'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        final contract = snapshot.data;
+        if (contract == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(contract.textoContrato, style: const TextStyle(height: 1.5)),
+            const SizedBox(height: 20),
+            Text('Estado: ${contract.estadoContrato}'),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: contract.firmadoCliente
+                  ? null
+                  : () => Navigator.pushNamed(
+                      context,
+                      AppRoutes.signature,
+                      arguments: {'caseId': _existingCaseId},
+                    ),
+              child: Text(
+                contract.firmadoCliente
+                    ? 'Contrato firmado'
+                    : 'Firmar contrato',
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 class _PriceRow extends StatelessWidget {
@@ -2896,78 +2872,205 @@ class _PriceRow extends StatelessWidget {
   );
 }
 
-class PaymentScreen extends StatelessWidget {
+class PaymentScreen extends StatefulWidget {
   const PaymentScreen({super.key});
+
+  @override
+  State<PaymentScreen> createState() => _PaymentScreenState();
+}
+
+class _PaymentScreenState extends State<PaymentScreen> {
+  late Future<List<BackendCase>> _casesFuture;
+  final _amountController = TextEditingController();
+  int? _selectedCaseId;
+  int? _initialCaseId;
+  String _method = 'tarjeta';
+  bool _loading = false;
+  bool _routeRead = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_routeRead) return;
+    _routeRead = true;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map) {
+      _initialCaseId = int.tryParse(
+        (args['caseId'] ?? args['idCaso'])?.toString() ?? '',
+      );
+      final amount = args['amount'] ?? args['monto'];
+      if (amount is num) _amountController.text = amount.toStringAsFixed(2);
+    }
+    _casesFuture = _loadCases();
+  }
+
+  Future<List<BackendCase>> _loadCases() async {
+    final cases = await context.read<BackendRepository>().getCases();
+    final active = cases
+        .where(
+          (item) =>
+              item.estadoCaso != 'cerrado' && item.estadoCaso != 'cancelado',
+        )
+        .toList();
+    _selectedCaseId =
+        active
+            .where((item) => item.idCaso == _initialCaseId)
+            .firstOrNull
+            ?.idCaso ??
+        active.firstOrNull?.idCaso;
+    if (_amountController.text.isEmpty) {
+      final selected = active
+          .where((item) => item.idCaso == _selectedCaseId)
+          .firstOrNull;
+      if (selected?.costoTotalPesos != null) {
+        _amountController.text = selected!.costoTotalPesos!.toStringAsFixed(2);
+      }
+    }
+    return active;
+  }
+
+  Future<void> _processPayment() async {
+    final caseId = _selectedCaseId;
+    final amount = double.tryParse(_amountController.text.trim());
+    if (caseId == null || amount == null || amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Selecciona el caso e ingresa un monto válido.'),
+        ),
+      );
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final payment = await context.read<BackendRepository>().processPayment(
+        caseId: caseId,
+        amount: amount,
+        paymentMethod: _method,
+      );
+      if (!mounted) return;
+      await Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.confirmation,
+        (route) => route.isFirst,
+        arguments: {'payment': payment, 'caseId': caseId},
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ApiService.parseError(error)),
+          backgroundColor: AppColors.red,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => _Page(
-    title: 'Pago seguro',
-    child: ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          'SSL / PCI-DSS certificados',
-          style: TextStyle(
-            color: AppColors.emerald,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 16),
-        const Card(
-          child: Padding(
-            padding: EdgeInsets.all(16),
-            child: Text(
-              'Total a pagar: \$75.40 MXN',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+    title: 'Pago de honorarios',
+    child: FutureBuilder<List<BackendCase>>(
+      future: _casesFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(ApiService.parseError(snapshot.error)),
             ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        const TextField(
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: 'Número de tarjeta',
-            prefixIcon: Icon(Icons.credit_card),
-          ),
-        ),
-        const SizedBox(height: 12),
-        const TextField(
-          decoration: InputDecoration(labelText: 'Nombre del titular'),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: const [
-            Expanded(
-              child: TextField(decoration: InputDecoration(labelText: 'MM/AA')),
-            ),
-            SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                obscureText: true,
-                decoration: InputDecoration(labelText: 'CVC'),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final cases = snapshot.data!;
+        if (cases.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'No hay casos activos disponibles para registrar un pago.',
+                textAlign: TextAlign.center,
               ),
             ),
+          );
+        }
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            const Text(
+              'El comprobante se registrará en tu historial de pagos.',
+              style: TextStyle(
+                color: AppColors.emerald,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<int>(
+              initialValue: _selectedCaseId,
+              decoration: const InputDecoration(labelText: 'Caso'),
+              items: [
+                for (final item in cases)
+                  DropdownMenuItem(
+                    value: item.idCaso,
+                    child: Text('Caso #${item.idCaso} · ${item.titulo}'),
+                  ),
+              ],
+              onChanged: (value) {
+                final selected = cases
+                    .where((item) => item.idCaso == value)
+                    .firstOrNull;
+                setState(() {
+                  _selectedCaseId = value;
+                  if (selected?.costoTotalPesos != null) {
+                    _amountController.text = selected!.costoTotalPesos!
+                        .toStringAsFixed(2);
+                  }
+                });
+              },
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _amountController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Monto (MXN)',
+                prefixText: '\$ ',
+              ),
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<String>(
+              initialValue: _method,
+              decoration: const InputDecoration(labelText: 'Método de pago'),
+              items: const [
+                DropdownMenuItem(value: 'tarjeta', child: Text('Tarjeta')),
+                DropdownMenuItem(
+                  value: 'transferencia',
+                  child: Text('Transferencia'),
+                ),
+                DropdownMenuItem(value: 'efectivo', child: Text('Efectivo')),
+              ],
+              onChanged: (value) => setState(() => _method = value ?? _method),
+            ),
+            const SizedBox(height: 18),
+            ElevatedButton(
+              onPressed: _loading ? null : _processPayment,
+              child: _loading
+                  ? const CircularProgressIndicator()
+                  : const Text('Confirmar pago'),
+            ),
           ],
-        ),
-        const SizedBox(height: 12),
-        SwitchListTile(
-          value: true,
-          onChanged: (_) {},
-          title: const Text('Guardar tarjeta de forma segura'),
-        ),
-        const Text(
-          'Si el letrado no asiste, puedes solicitar reembolso.',
-          style: TextStyle(color: AppColors.slate),
-        ),
-        const SizedBox(height: 18),
-        ElevatedButton(
-          onPressed: () => Navigator.pushNamedAndRemoveUntil(
-            context,
-            AppRoutes.confirmation,
-            (route) => route.isFirst,
-          ),
-          child: const Text('Pagar ahora'),
-        ),
-      ],
+        );
+      },
     ),
   );
 }
@@ -3026,67 +3129,92 @@ class AdditionalChargeScreen extends StatelessWidget {
 class ConfirmationScreen extends StatelessWidget {
   const ConfirmationScreen({super.key});
   @override
-  Widget build(BuildContext context) => _Page(
-    title: 'Contratación confirmada',
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const CircleAvatar(
-            radius: 48,
-            backgroundColor: Color(0x1A00B87B),
-            child: Icon(Icons.check_circle, size: 62, color: AppColors.emerald),
-          ),
-          const SizedBox(height: 18),
-          const Text(
-            '¡Contratación confirmada!',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 18),
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Text(
-                    'Expediente #LX-2024-8841',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                  SizedBox(height: 8),
-                  Text('Dra. Sofía Valenzuela'),
-                  SizedBox(height: 4),
-                  Text('Videoconsulta telemática • \$75.40 MXN'),
-                  SizedBox(height: 10),
-                  Chip(
-                    label: Text(
-                      'Pago confirmado',
-                      style: TextStyle(color: AppColors.white),
-                    ),
-                    backgroundColor: AppColors.emerald,
-                  ),
-                ],
+  Widget build(BuildContext context) {
+    final arguments = ModalRoute.of(context)?.settings.arguments;
+    final payment = arguments is Map && arguments['payment'] is BackendPayment
+        ? arguments['payment'] as BackendPayment
+        : null;
+    return _Page(
+      title: 'Pago confirmado',
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const CircleAvatar(
+              radius: 48,
+              backgroundColor: Color(0x1A00B87B),
+              child: Icon(
+                Icons.check_circle,
+                size: 62,
+                color: AppColors.emerald,
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-          ElevatedButton(
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.caseDetail),
-            child: const Text('Ver mi caso'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pushNamedAndRemoveUntil(
-              context,
-              AppRoutes.shell,
-              (_) => false,
+            const SizedBox(height: 18),
+            Text(
+              payment == null ? 'Operación completada' : '¡Pago confirmado!',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
             ),
-            child: const Text('Volver al inicio'),
-          ),
-        ],
+            const SizedBox(height: 18),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    Text(
+                      payment == null
+                          ? 'Comprobante disponible en el historial de pagos'
+                          : 'Caso #${payment.idCaso}',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    if (payment != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '\$${payment.monto.toStringAsFixed(2)} MXN · ${payment.metodoPago}',
+                      ),
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        'Folio: ${payment.referenciaTransaccion}',
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Chip(
+                      label: Text(
+                        payment?.estado ?? 'Listo',
+                        style: TextStyle(color: AppColors.white),
+                      ),
+                      backgroundColor: AppColors.emerald,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton(
+              onPressed: payment == null
+                  ? () => Navigator.pushNamed(context, AppRoutes.paymentMethods)
+                  : () => Navigator.pushNamed(
+                      context,
+                      AppRoutes.caseDetail,
+                      arguments: payment.idCaso,
+                    ),
+              child: Text(payment == null ? 'Ver pagos' : 'Ver mi caso'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pushNamedAndRemoveUntil(
+                context,
+                AppRoutes.shell,
+                (_) => false,
+              ),
+              child: const Text('Volver al inicio'),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class CaseDetailLexScreen extends StatelessWidget {
@@ -3343,78 +3471,197 @@ class _SignatureScreenState extends State<SignatureScreen> {
   final points = <Offset>[];
   bool legalAccepted = false;
   String method = 'Trazo en pantalla';
+  bool _loading = false;
+  bool _routeRead = false;
+  Future<_SignatureData>? _signatureFuture;
+  int? _requestedCaseId;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_routeRead) return;
+    _routeRead = true;
+    final arguments = ModalRoute.of(context)?.settings.arguments;
+    if (arguments is int) {
+      _requestedCaseId = arguments;
+    } else if (arguments is Map) {
+      _requestedCaseId = int.tryParse(
+        (arguments['caseId'] ?? arguments['idCaso'])?.toString() ?? '',
+      );
+    }
+    _signatureFuture = _loadSignatureData();
+  }
+
+  Future<_SignatureData> _loadSignatureData() async {
+    final repository = context.read<BackendRepository>();
+    var caseId = _requestedCaseId;
+    if (caseId == null) {
+      final cases = await repository.getCases();
+      final activeCases = cases
+          .where(
+            (item) =>
+                item.estadoCaso != 'cerrado' && item.estadoCaso != 'cancelado',
+          )
+          .toList();
+      if (activeCases.length != 1) {
+        throw StateError(
+          'Abre el contrato desde el detalle del caso que deseas firmar.',
+        );
+      }
+      caseId = activeCases.single.idCaso;
+    }
+    final contract = await repository.getContract(caseId);
+    return _SignatureData(caseId, contract);
+  }
+
+  Future<void> _sign(_SignatureData data) async {
+    if (points.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Dibuja tu firma antes de confirmar.')),
+      );
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final signatureData = jsonEncode(
+        points.map((point) => [point.dx, point.dy]).toList(),
+      );
+      final signatureHash = sha256
+          .convert(utf8.encode(signatureData))
+          .toString();
+      await context.read<BackendRepository>().signContract(
+        caseId: data.caseId,
+        signatureHash: signatureHash,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          content: const Text('Contrato firmado correctamente.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Aceptar'),
+            ),
+          ],
+        ),
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ApiService.parseError(error)),
+          backgroundColor: AppColors.red,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => _Page(
     title: 'Firma digital',
-    child: ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          'adenda_clausula_penal.pdf',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          initialValue: method,
-          items: const [
-            DropdownMenuItem(
-              value: 'Trazo en pantalla',
-              child: Text('Trazo en pantalla'),
+    child: FutureBuilder<_SignatureData>(
+      future: _signatureFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    ApiService.parseError(snapshot.error),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    onPressed: () =>
+                        setState(() => _signatureFuture = _loadSignatureData()),
+                    child: const Text('Reintentar'),
+                  ),
+                ],
+              ),
             ),
-            DropdownMenuItem(value: 'SMS OTP', child: Text('SMS OTP')),
+          );
+        }
+        final data = snapshot.data;
+        if (data == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(
+              'Contrato del caso #${data.caseId}',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(data.contract.textoContrato),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: method,
+              items: const [
+                DropdownMenuItem(
+                  value: 'Trazo en pantalla',
+                  child: Text('Trazo en pantalla'),
+                ),
+                DropdownMenuItem(value: 'SMS OTP', child: Text('SMS OTP')),
+              ],
+              onChanged: (value) => setState(() => method = value ?? method),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              height: 220,
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.line),
+              ),
+              child: GestureDetector(
+                onPanUpdate: (details) {
+                  setState(() => points.add(details.localPosition));
+                },
+                onPanEnd: (_) =>
+                    setState(() => points.add(const Offset(-1, -1))),
+                child: CustomPaint(
+                  painter: _SignaturePainter(points),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            CheckboxListTile(
+              value: legalAccepted,
+              onChanged: (value) =>
+                  setState(() => legalAccepted = value ?? false),
+              title: Text(
+                'Acepto el marco legal eIDAS para esta firma digital.',
+              ),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+            ElevatedButton(
+              onPressed: legalAccepted && !_loading ? () => _sign(data) : null,
+              child: _loading
+                  ? const CircularProgressIndicator()
+                  : const Text('Firmar contrato'),
+            ),
           ],
-          onChanged: (value) => setState(() => method = value ?? method),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          height: 220,
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.line),
-          ),
-          child: GestureDetector(
-            onPanUpdate: (details) {
-              setState(() => points.add(details.localPosition));
-            },
-            onPanEnd: (_) => points.add(const Offset(-1, -1)),
-            child: CustomPaint(
-              painter: _SignaturePainter(points),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        CheckboxListTile(
-          value: legalAccepted,
-          onChanged: (value) => setState(() => legalAccepted = value ?? false),
-          title: Text('Acepto el marco legal eIDAS para esta firma digital.'),
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-        ),
-        ElevatedButton(
-          onPressed: legalAccepted
-              ? () async {
-                  await showDialog<void>(
-                    context: context,
-                    builder: (_) => AlertDialog(
-                      content: const Text('Documento firmado correctamente'),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('Aceptar'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (context.mounted) Navigator.pop(context);
-                }
-              : null,
-          child: const Text('Firmar documento'),
-        ),
-      ],
+        );
+      },
     ),
   );
+}
+
+class _SignatureData {
+  const _SignatureData(this.caseId, this.contract);
+
+  final int caseId;
+  final BackendContract contract;
 }
 
 class _SignaturePainter extends CustomPainter {
@@ -3726,7 +3973,14 @@ class _ChatScreenLexState extends State<ChatScreenLex> {
 
 class WaitingRoomScreen extends StatefulWidget {
   final bool video;
-  const WaitingRoomScreen({super.key, this.video = true});
+  final int? caseId;
+  final String? meetingLink;
+  const WaitingRoomScreen({
+    super.key,
+    this.video = true,
+    this.caseId,
+    this.meetingLink,
+  });
   @override
   State<WaitingRoomScreen> createState() => _WaitingRoomScreenState();
 }
@@ -3736,11 +3990,65 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
   bool mic = true;
   bool camera = true;
   String? _permissionMessage;
+  String? _meetingLink;
 
   @override
   void initState() {
     super.initState();
+    _meetingLink = widget.meetingLink;
     _requestMediaPermissions();
+    _loadMeetingLink();
+  }
+
+  Future<void> _loadMeetingLink() async {
+    if (_meetingLink != null || widget.caseId == null) return;
+    try {
+      final appointments = await context
+          .read<BackendRepository>()
+          .getAppointments();
+      final appointment = appointments
+          .where((item) => item.idCaso == widget.caseId)
+          .where((item) => item.fechaHora.isAfter(DateTime.now()))
+          .where(
+            (item) =>
+                item.estadoCita == 'pendiente' ||
+                item.estadoCita == 'confirmada',
+          )
+          .firstOrNull;
+      if (!mounted || appointment?.enlaceReunion == null) return;
+      setState(() => _meetingLink = appointment!.enlaceReunion);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _permissionMessage = ApiService.parseError(error));
+    }
+  }
+
+  Future<void> _joinMeeting() async {
+    final link = _meetingLink;
+    if (link == null || link.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('La cita todavía no tiene enlace de reunión.'),
+        ),
+      );
+      return;
+    }
+    try {
+      final opened = await launchUrl(
+        Uri.parse(link),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo abrir la sala de reunión.')),
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(ApiService.parseError(error))));
+    }
   }
 
   Future<void> _requestMediaPermissions() async {
@@ -3806,14 +4114,10 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
       children: [
         const CircleAvatar(radius: 38, child: Icon(Icons.person, size: 48)),
         const SizedBox(height: 10),
-        const Text(
-          'Dra. Sofía Valenzuela',
+        Text(
+          widget.caseId == null ? 'Sala de reunión' : 'Caso #${widget.caseId}',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-        ),
-        const Text(
-          'Caso #LX-2024-8841 • Hoy 17:00',
-          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 18),
         Container(
@@ -3888,15 +4192,9 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
         ),
         const SizedBox(height: 18),
         ElevatedButton(
-          onPressed: () => Navigator.pushNamed(
-            context,
-            AppRoutes.videoCall,
-            arguments: widget.video,
-          ),
+          onPressed: _joinMeeting,
           child: Text(
-            widget.video
-                ? 'Unirse a la videollamada'
-                : 'Unirse a la llamada de audio',
+            widget.video ? 'Abrir videollamada' : 'Abrir llamada de audio',
           ),
         ),
         OutlinedButton(
@@ -4098,8 +4396,22 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
   );
 }
 
-class PaymentMethodsScreen extends StatelessWidget {
+class PaymentMethodsScreen extends StatefulWidget {
   const PaymentMethodsScreen({super.key});
+
+  @override
+  State<PaymentMethodsScreen> createState() => _PaymentMethodsScreenState();
+}
+
+class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
+  late Future<List<BackendPayment>> _paymentsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _paymentsFuture = context.read<BackendRepository>().getPaymentHistory();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<AppDataService>(
@@ -4198,19 +4510,33 @@ class PaymentMethodsScreen extends StatelessWidget {
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 10),
-              _paymentMovement(
-                context,
-                'A tu favor',
-                'Consulta jurídica • 28 Oct 2026',
-                '-\$ 850 MXN',
-                AppColors.red,
-              ),
-              _paymentMovement(
-                context,
-                'Depósito reembolsado',
-                'Caso #LX-2024-8841 • 22 Oct 2026',
-                '+\$ 2,400 MXN',
-                AppColors.emerald,
+              FutureBuilder<List<BackendPayment>>(
+                future: _paymentsFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return Text(ApiService.parseError(snapshot.error));
+                  }
+                  if (!snapshot.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.data!.isEmpty) {
+                    return const Text('Aún no tienes pagos registrados.');
+                  }
+                  return Column(
+                    children: [
+                      for (final payment in snapshot.data!)
+                        _paymentMovement(
+                          context,
+                          'Pago ${payment.estado}',
+                          'Caso #${payment.idCaso} · ${payment.metodoPago} · '
+                              '${_paymentDate(payment.fechaPago)} · '
+                              'Folio ${payment.referenciaTransaccion}',
+                          '\$${payment.monto.toStringAsFixed(2)} MXN',
+                          AppColors.emerald,
+                        ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 14),
               Container(
@@ -4282,6 +4608,12 @@ class PaymentMethodsScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _paymentDate(DateTime date) {
+    final local = date.toLocal();
+    return '${local.day.toString().padLeft(2, '0')}/'
+        '${local.month.toString().padLeft(2, '0')}/${local.year}';
   }
 
   Future<void> _confirmDelete(
@@ -5298,7 +5630,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
-                      value: selectedTipoDoc,
+                      initialValue: selectedTipoDoc,
                       decoration: const InputDecoration(
                         labelText: 'Tipo de documento',
                       ),
@@ -5432,6 +5764,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
                                 // Respaldo silencioso / offline
                               }
 
+                              if (!sheetContext.mounted) return;
                               data.updateProfile(
                                 data.user.copyWith(
                                   name: name.text.trim(),
@@ -5721,171 +6054,123 @@ class _SecurityScreenState extends State<SecurityScreen> {
     BuildContext context,
     AppDataService data,
   ) async {
-    int stage = 0; // 0: intro, 1: scanning, 2: success
-    double progress = 0.0;
-    String statusText = 'Coloca tu rostro dentro del marco circular';
+    CameraController? cameraController;
+    try {
+      final permission = await Permission.camera.request();
+      if (!permission.isGranted) {
+        throw StateError('Se requiere permiso de cámara para continuar.');
+      }
 
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final isDark = Theme.of(ctx).brightness == Brightness.dark;
-            return AlertDialog(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
+      final cameras = await availableCameras();
+      final frontCamera = cameras.where(
+        (camera) => camera.lensDirection == CameraLensDirection.front,
+      );
+      if (frontCamera.isEmpty) {
+        throw StateError(
+          'No se encontró una cámara frontal en este dispositivo.',
+        );
+      }
+
+      cameraController = CameraController(
+        frontCamera.first,
+        ResolutionPreset.medium,
+        enableAudio: false,
+      );
+      await cameraController.initialize();
+      if (!context.mounted) return;
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.face_unlock_rounded, color: AppColors.emerald),
+              SizedBox(width: 10),
+              Text(
+                'Reconocimiento Facial',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
               ),
-              title: const Row(
-                children: [
-                  Icon(Icons.face_unlock_rounded, color: AppColors.emerald),
-                  SizedBox(width: 10),
-                  Text(
-                    'Reconocimiento Facial',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                  ),
-                ],
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 8),
-                  Container(
-                    width: 150,
-                    height: 150,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isDark
-                          ? const Color(0xFF0F1E36)
-                          : const Color(0xFFE8F8F2),
-                      border: Border.all(
-                        color: stage == 2
-                            ? AppColors.emerald
-                            : (stage == 1 ? AppColors.emerald : AppColors.line),
-                        width: stage > 0 ? 3.5 : 2.0,
-                      ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 220,
+                height: 220,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Positioned.fill(
+                      child: ClipOval(child: CameraPreview(cameraController!)),
                     ),
-                    child: Center(
-                      child: stage == 2
-                          ? const Icon(
-                              Icons.check_circle_rounded,
-                              size: 76,
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
                               color: AppColors.emerald,
-                            )
-                          : Icon(
-                              stage == 1
-                                  ? Icons.face_retouching_natural_rounded
-                                  : Icons.person_rounded,
-                              size: 76,
-                              color: stage == 1
-                                  ? AppColors.emerald
-                                  : AppColors.slate,
+                              width: 4,
                             ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    statusText,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (stage == 1) ...[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 8,
-                        backgroundColor: AppColors.line,
-                        valueColor: const AlwaysStoppedAnimation<Color>(
-                          AppColors.emerald,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${(progress * 100).toInt()}%',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.slate,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ] else if (stage == 0) ...[
-                    const Text(
-                      'Se registrará tu patrón facial para autorizar firmas de contratos y acceso seguro a tus casos.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: AppColors.slate),
-                    ),
-                  ],
-                ],
-              ),
-              actions: [
-                if (stage == 0) ...[
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogCtx),
-                    child: const Text('Cancelar'),
-                  ),
-                  ElevatedButton(
-                    onPressed: () async {
-                      setDialogState(() {
-                        stage = 1;
-                        progress = 0.25;
-                        statusText = 'Detectando rasgos faciales...';
-                      });
-                      await Future<void>.delayed(
-                        const Duration(milliseconds: 600),
-                      );
-                      if (!ctx.mounted) return;
-                      setDialogState(() {
-                        progress = 0.65;
-                        statusText = 'Verificando prueba de vida...';
-                      });
-                      await Future<void>.delayed(
-                        const Duration(milliseconds: 600),
-                      );
-                      if (!ctx.mounted) return;
-                      setDialogState(() {
-                        progress = 0.90;
-                        statusText = 'Generando vector biométrico cifrado...';
-                      });
-                      await Future<void>.delayed(
-                        const Duration(milliseconds: 500),
-                      );
-                      if (!ctx.mounted) return;
-                      setDialogState(() {
-                        stage = 2;
-                        progress = 1.0;
-                        statusText = '¡Rostro registrado exitosamente!';
-                      });
-                    },
-                    child: const Text('Iniciar escaneo'),
-                  ),
-                ] else if (stage == 2) ...[
-                  ElevatedButton(
-                    onPressed: () {
-                      data.updateSetting('biometric', true);
-                      Navigator.pop(dialogCtx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Reconocimiento biométrico configurado y activo',
                           ),
                         ),
-                      );
-                    },
-                    child: const Text('Activar Biometría'),
+                      ),
+                    ),
+                    Container(
+                      width: 150,
+                      height: 2,
+                      color: AppColors.emerald.withValues(alpha: 0.8),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Alinea tu rostro con el marco. Esta vista previa no realiza '
+                'una validación facial ni guarda imágenes biométricas.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: AppColors.slate),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                data.updateSetting('biometric', true);
+                Navigator.pop(dialogContext);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Biometría activada. La validación facial requiere compatibilidad biométrica del dispositivo.',
+                    ),
                   ),
-                ],
-              ],
-            );
-          },
-        );
-      },
-    );
+                );
+              },
+              child: const Text('Activar biometría'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.red,
+          content: Text(error.toString()),
+        ),
+      );
+    } finally {
+      await cameraController?.dispose();
+    }
   }
 
   Future<void> _confirmDisableBiometric(

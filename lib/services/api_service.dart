@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/api_constants.dart';
+import '../models/backend_models.dart';
 
 class ApiService {
   static final ApiService _instance = ApiService._internal();
@@ -31,13 +32,34 @@ class ApiService {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          final token = _cachedToken ?? await getToken();
-          if (token != null && token.isNotEmpty) {
+          final token = await getToken();
+          if (token != null) {
             options.headers['Authorization'] = 'Bearer $token';
+            return handler.next(options);
           }
-          return handler.next(options);
+          if (_isPublicRequest(options)) {
+            return handler.next(options);
+          }
+          return handler.reject(
+            DioException(
+              requestOptions: options,
+              type: DioExceptionType.cancel,
+              error: const AuthenticationRequiredException(),
+            ),
+          );
         },
-        onError: (DioException error, handler) {
+        onError: (DioException error, handler) async {
+          if (error.response?.statusCode == 401 &&
+              !_isPublicRequest(error.requestOptions)) {
+            await clearSession();
+            return handler.reject(
+              DioException(
+                requestOptions: error.requestOptions,
+                type: DioExceptionType.cancel,
+                error: const AuthenticationRequiredException(),
+              ),
+            );
+          }
           return handler.next(error);
         },
       ),
@@ -53,6 +75,9 @@ class ApiService {
     required String token,
     Map<String, dynamic>? user,
   }) async {
+    if (!_isValidToken(token)) {
+      throw const FormatException('El servidor devolvió un token inválido.');
+    }
     _cachedToken = token;
     await _storage.write(key: 'jwt_token', value: token);
     await _storage.write(key: 'access_token', value: token);
@@ -69,15 +94,24 @@ class ApiService {
   }
 
   Future<String?> getToken() async {
-    if (_cachedToken != null && _cachedToken!.isNotEmpty) {
-      return _cachedToken;
+    final cached = _cachedToken;
+    if (cached != null) {
+      if (_isValidToken(cached)) return cached;
+      await clearSession();
+      return null;
     }
-    _cachedToken = await _storage.read(key: 'jwt_token');
-    if (_cachedToken == null || _cachedToken!.isEmpty) {
+    var token = await _storage.read(key: 'jwt_token');
+    token ??= await _storage.read(key: 'access_token');
+    if (token == null || token.isEmpty) {
       final prefs = await SharedPreferences.getInstance();
-      _cachedToken = prefs.getString('jwt_token');
+      token = prefs.getString('jwt_token');
     }
-    return _cachedToken;
+    if (token == null || !_isValidToken(token)) {
+      if (token != null) await clearSession();
+      return null;
+    }
+    _cachedToken = token;
+    return token;
   }
 
   Future<Map<String, dynamic>?> getCurrentUser() async {
@@ -112,8 +146,42 @@ class ApiService {
   }
 
   Future<bool> isLoggedIn() async {
-    final token = await getToken();
-    return token != null && token.isNotEmpty;
+    return await getToken() != null;
+  }
+
+  static bool _isValidToken(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      if (payload is! Map || payload['exp'] is! num) return false;
+      final expiration = DateTime.fromMillisecondsSinceEpoch(
+        (payload['exp'] as num).toInt() * 1000,
+      );
+      return expiration.isAfter(DateTime.now());
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static bool _isPublicRequest(RequestOptions options) {
+    final path = options.path.toLowerCase();
+    final method = options.method.toUpperCase();
+    if (method == 'GET' &&
+        (path == '/api/abogados' ||
+            RegExp(r'^/api/abogados/\d+$').hasMatch(path))) {
+      return true;
+    }
+    return (method == 'POST' &&
+        (path == '/api/login' ||
+            path == '/api/auth/login' ||
+            path == '/api/registro/cliente' ||
+            path == '/api/registro/abogado' ||
+            path == '/api/verificacion/enviar' ||
+            path == '/api/verificacion/verificar' ||
+            path.startsWith('/api/passwordreset/')));
   }
 
   // -------------------------------------------------------------
@@ -128,10 +196,7 @@ class ApiService {
   }) async {
     final response = await _dio.post(
       '/api/Login',
-      data: {
-        'Email': email,
-        'Password': password,
-      },
+      data: {'Email': email, 'Password': password},
     );
 
     final data = _toMap(response.data);
@@ -219,93 +284,43 @@ class ApiService {
   }) async {
     final response = await _dio.post(
       '/api/Verificacion/verificar',
-      data: {
-        'Email': email,
-        'Codigo': codigo,
-      },
+      data: {'Email': email, 'Codigo': codigo},
     );
     return _toMap(response.data);
   }
 
   /// POST /api/PasswordReset/solicitar (o /api/Restablecer-contrasena/solicitar)
   Future<Map<String, dynamic>> solicitarPasswordReset(String email) async {
-    try {
-      final response = await _dio.post(
-        '/api/PasswordReset/solicitar',
-        data: {'Email': email},
-      );
-      return _toMap(response.data);
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
-        final fallback = await _dio.post(
-          '/api/Restablecer-contrasena/solicitar',
-          data: {'Email': email},
-        );
-        return _toMap(fallback.data);
-      }
-      rethrow;
-    }
+    final response = await _dio.post(
+      '/api/PasswordReset/solicitar',
+      data: {'Email': email},
+    );
+    return _toMap(response.data);
   }
 
-  /// POST /api/PasswordReset/verificar (o /api/Restablecer-contrasena/verificar)
+  /// POST /api/PasswordReset/verificar
   Future<Map<String, dynamic>> verificarPasswordReset({
     required String email,
     required String codigo,
   }) async {
-    try {
-      final response = await _dio.post(
-        '/api/PasswordReset/verificar',
-        data: {
-          'Email': email,
-          'Codigo': codigo,
-        },
-      );
-      return _toMap(response.data);
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
-        final fallback = await _dio.post(
-          '/api/Restablecer-contrasena/verificar',
-          data: {
-            'Email': email,
-            'Codigo': codigo,
-          },
-        );
-        return _toMap(fallback.data);
-      }
-      rethrow;
-    }
+    final response = await _dio.post(
+      '/api/PasswordReset/verificar',
+      data: {'Email': email, 'Codigo': codigo},
+    );
+    return _toMap(response.data);
   }
 
-  /// POST /api/PasswordReset/confirmar (o /api/Restablecer-contrasena/confirmar)
+  /// POST /api/PasswordReset/confirmar
   Future<Map<String, dynamic>> confirmarPasswordReset({
     required String email,
     required String codigo,
     required String nuevaPassword,
   }) async {
-    try {
-      final response = await _dio.post(
-        '/api/PasswordReset/confirmar',
-        data: {
-          'Email': email,
-          'Codigo': codigo,
-          'NuevaPassword': nuevaPassword,
-        },
-      );
-      return _toMap(response.data);
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
-        final fallback = await _dio.post(
-          '/api/Restablecer-contrasena/confirmar',
-          data: {
-            'Email': email,
-            'Codigo': codigo,
-            'NuevaPassword': nuevaPassword,
-          },
-        );
-        return _toMap(fallback.data);
-      }
-      rethrow;
-    }
+    final response = await _dio.post(
+      '/api/PasswordReset/confirmar',
+      data: {'Email': email, 'Codigo': codigo, 'NuevaPassword': nuevaPassword},
+    );
+    return _toMap(response.data);
   }
 
   // -------------------------------------------------------------
@@ -327,7 +342,8 @@ class ApiService {
       'tamanoPagina': tamanoPagina,
       if (buscar != null && buscar.trim().isNotEmpty) 'buscar': buscar.trim(),
       if (especialidadId != null) 'especialidadId': especialidadId,
-      if (tarifaMaximaCentavos != null) 'tarifaMaximaCentavos': tarifaMaximaCentavos,
+      if (tarifaMaximaCentavos != null)
+        'tarifaMaximaCentavos': tarifaMaximaCentavos,
       if (calificacionMinima != null) 'calificacionMinima': calificacionMinima,
     };
 
@@ -343,10 +359,12 @@ class ApiService {
 
     return list.map((item) {
       final map = _toMap(item);
-      final centavos = (map['tarifaPorHoraCentavos'] ??
-          map['tarifa_por_hora_centavos'] ??
-          map['TarifaPorHoraCentavos'] ??
-          0) as num;
+      final centavos =
+          (map['tarifaPorHoraCentavos'] ??
+                  map['tarifa_por_hora_centavos'] ??
+                  map['TarifaPorHoraCentavos'] ??
+                  0)
+              as num;
       // Dividir centavos entre 100 para obtener el precio real
       map['tarifaRealMxn'] = centavos / 100.0;
       return map;
@@ -358,10 +376,12 @@ class ApiService {
   Future<Map<String, dynamic>> obtenerDetalleAbogado(int idAbogado) async {
     final response = await _dio.get('/api/abogados/$idAbogado');
     final map = _toMap(response.data);
-    final centavos = (map['tarifaPorHoraCentavos'] ??
-        map['tarifa_por_hora_centavos'] ??
-        map['TarifaPorHoraCentavos'] ??
-        0) as num;
+    final centavos =
+        (map['tarifaPorHoraCentavos'] ??
+                map['tarifa_por_hora_centavos'] ??
+                map['TarifaPorHoraCentavos'] ??
+                0)
+            as num;
     map['tarifaRealMxn'] = centavos / 100.0;
     return map;
   }
@@ -388,19 +408,9 @@ class ApiService {
     return _toMap(response.data);
   }
 
-  /// GET /api/solicitudes-caso/mis-solicitudes (o /api/solicitudes-caso/solicitudes-mias)
+  /// GET /api/solicitudes-caso/mis-solicitudes
   Future<List<Map<String, dynamic>>> listarMisSolicitudesCaso() async {
-    Response response;
-    try {
-      response = await _dio.get('/api/solicitudes-caso/mis-solicitudes');
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
-        response = await _dio.get('/api/solicitudes-caso/solicitudes-mias');
-      } else {
-        rethrow;
-      }
-    }
-
+    final response = await _dio.get('/api/solicitudes-caso/mis-solicitudes');
     final raw = response.data;
     if (raw is List) {
       return raw.map((item) => _toMap(item)).toList();
@@ -421,10 +431,12 @@ class ApiService {
     if (raw is List) {
       return raw.map((item) {
         final map = _toMap(item);
-        final centavos = (map['costoEstimadoCentavos'] ??
-            map['costo_estimado_centavos'] ??
-            map['CostoEstimadoCentavos'] ??
-            0) as num;
+        final centavos =
+            (map['costoEstimadoCentavos'] ??
+                    map['costo_estimado_centavos'] ??
+                    map['CostoEstimadoCentavos'] ??
+                    0)
+                as num;
         map['costoEstimadoMxn'] = centavos / 100.0;
         return map;
       }).toList();
@@ -436,38 +448,27 @@ class ApiService {
   Future<Map<String, dynamic>> obtenerPropuesta(int id) async {
     final response = await _dio.get('/api/propuestas/$id');
     final map = _toMap(response.data);
-    final centavos = (map['costoEstimadoCentavos'] ??
-        map['costo_estimado_centavos'] ??
-        map['CostoEstimadoCentavos'] ??
-        0) as num;
+    final centavos =
+        (map['costoEstimadoCentavos'] ??
+                map['costo_estimado_centavos'] ??
+                map['CostoEstimadoCentavos'] ??
+                0)
+            as num;
     map['costoEstimadoMxn'] = centavos / 100.0;
     return map;
   }
 
-  /// PUT o POST /api/propuestas/{id} para evaluar (aceptar / rechazar)
+  /// POST /api/propuestas/{id}/aceptar o /rechazar
   Future<Map<String, dynamic>> evaluarPropuesta(
     int id, {
     required bool aceptar,
     String? motivo,
   }) async {
-    try {
-      final response = await _dio.put(
-        '/api/propuestas/$id',
-        data: {
-          'Estado': aceptar ? 'Aceptada' : 'Rechazada',
-          if (motivo != null) 'Motivo': motivo,
-        },
-      );
-      return _toMap(response.data);
-    } catch (_) {
-      // Si la API del backend aún no cuenta con PUT, devolvemos confirmación simulada
-      return {
-        'idPropuesta': id,
-        'estadoPropuesta': aceptar ? 'aceptada' : 'rechazada',
-        'mensaje': aceptar ? 'Propuesta aceptada con éxito' : 'Propuesta rechazada',
-        'simulado': true,
-      };
-    }
+    final response = await _dio.post(
+      '/api/propuestas/$id/${aceptar ? 'aceptar' : 'rechazar'}',
+      data: aceptar || motivo == null ? null : {'Motivo': motivo},
+    );
+    return _toMap(response.data);
   }
 
   // -------------------------------------------------------------
@@ -514,6 +515,84 @@ class ApiService {
     return [];
   }
 
+  Future<BackendContract> obtenerContrato(int idCaso) async {
+    final response = await _dio.get('/api/Contratos/caso/$idCaso');
+    return BackendContract.fromJson(_toMap(response.data));
+  }
+
+  Future<BackendContract> firmarContrato({
+    required int idCaso,
+    required String firmaHash,
+  }) async {
+    final response = await _dio.post(
+      '/api/Contratos/firmar',
+      data: {'IdCaso': idCaso, 'FirmaHash': firmaHash},
+    );
+    return BackendContract.fromJson(_toMap(response.data));
+  }
+
+  Future<BackendPayment> procesarPago({
+    required int idCaso,
+    required double monto,
+    required String metodoPago,
+  }) async {
+    final response = await _dio.post(
+      '/api/Pagos/procesar',
+      data: {'IdCaso': idCaso, 'Monto': monto, 'MetodoPago': metodoPago},
+    );
+    return BackendPayment.fromJson(_toMap(response.data));
+  }
+
+  Future<List<BackendPayment>> obtenerHistorialPagos() async {
+    final response = await _dio.get('/api/Pagos/historial');
+    return _toList(
+      response.data,
+    ).map((item) => BackendPayment.fromJson(_toMap(item))).toList();
+  }
+
+  Future<BackendAppointment> agendarCita({
+    required int idCaso,
+    required int idAbogado,
+    required DateTime fechaHora,
+    required String modalidad,
+  }) async {
+    final response = await _dio.post(
+      '/api/Citas/agendar',
+      data: {
+        'IdCaso': idCaso,
+        'IdAbogado': idAbogado,
+        'FechaHora': fechaHora.toUtc().toIso8601String(),
+        'Modalidad': modalidad,
+      },
+    );
+    return BackendAppointment.fromJson(_toMap(response.data));
+  }
+
+  Future<List<BackendAppointment>> obtenerMisCitas() async {
+    final response = await _dio.get('/api/Citas/mis-citas');
+    return _toList(
+      response.data,
+    ).map((item) => BackendAppointment.fromJson(_toMap(item))).toList();
+  }
+
+  Future<BackendReview> finalizarCaso({
+    required int idCaso,
+    required int idAbogado,
+    required int calificacion,
+    required String comentario,
+  }) async {
+    final response = await _dio.post(
+      '/api/Resenas/finalizar-caso',
+      data: {
+        'IdCaso': idCaso,
+        'IdAbogado': idAbogado,
+        'Calificacion': calificacion,
+        'Comentario': comentario,
+      },
+    );
+    return BackendReview.fromJson(_toMap(response.data));
+  }
+
   // -------------------------------------------------------------
   // HELPERS
   // -------------------------------------------------------------
@@ -526,9 +605,24 @@ class ApiService {
     return {};
   }
 
+  static List<dynamic> _toList(dynamic value) {
+    if (value is List) return value;
+    if (value is Map) {
+      final nested = value['data'] ?? value['Data'] ?? value['items'];
+      if (nested is List) return nested;
+    }
+    return const [];
+  }
+
   /// Extrae un mensaje de error legible a partir de excepciones Dio o del backend
   static String parseError(dynamic error) {
+    if (error is AuthenticationRequiredException) {
+      return error.message;
+    }
     if (error is DioException) {
+      if (error.error is AuthenticationRequiredException) {
+        return (error.error as AuthenticationRequiredException).message;
+      }
       final resp = error.response;
       if (resp != null && resp.data != null) {
         final data = resp.data;
@@ -564,6 +658,16 @@ class ApiService {
           return 'Error de red o comunicación: ${error.message ?? 'Intenta nuevamente'}';
       }
     }
+
     return error?.toString() ?? 'Ha ocurrido un error inesperado.';
   }
+}
+
+class AuthenticationRequiredException implements Exception {
+  const AuthenticationRequiredException();
+
+  String get message => 'Inicia sesión para consultar esta información.';
+
+  @override
+  String toString() => message;
 }

@@ -2,14 +2,7 @@ import 'package:flutter/foundation.dart';
 import '../models/lexapp_models.dart';
 
 class AppDataService extends ChangeNotifier {
-  UserProfile user = const UserProfile(
-    name: 'Ricardo Hernández',
-    email: 'ricardo.hernandez@email.com',
-    phone: '+52 55 1234 5678',
-    address: 'Av. Reforma 123, Ciudad de México',
-    birthDate: '12/05/1990',
-    taxId: 'HERM900512ABC',
-  );
+  UserProfile user = const UserProfile(name: 'Cliente', email: '');
 
   final lawyers = const [
     LawyerModel(
@@ -28,24 +21,7 @@ class AppDataService extends ChangeNotifier {
     ),
   ];
 
-  final cases = const [
-    CaseModel(
-      number: '#LX-2024-8841',
-      area: 'Civil',
-      subject: 'Revisión de contrato de arrendamiento',
-      lawyer: 'Dra. Sofía Valenzuela',
-      progress: 0.72,
-      status: 'Cita hoy 17:00 hs',
-    ),
-    CaseModel(
-      number: 'Caso #1024',
-      area: 'Laboral',
-      subject: 'Revisión de prestación laboral',
-      lawyer: 'Lic. María López',
-      progress: 0.45,
-      status: 'En negociación',
-    ),
-  ];
+  final cases = <CaseModel>[];
 
   final List<PaymentCardModel> paymentCards = [
     const PaymentCardModel(
@@ -210,32 +186,7 @@ class AppDataService extends ChangeNotifier {
     ),
   ];
 
-  final List<ConversationModel> conversations = [
-    ConversationModel(
-      lawyer: 'Dra. Sofía Valenzuela',
-      caseNumber: 'Caso #LX-2024-8841',
-      time: '16:52',
-      preview: 'He preparado la adenda con la reducción de penalización...',
-      unreadCount: 2,
-      online: true,
-    ),
-    ConversationModel(
-      lawyer: 'Lic. María López',
-      caseNumber: 'Caso #1024',
-      time: '14:45',
-      preview: 'Te envié el documento para revisión.',
-      unreadCount: 1,
-      online: false,
-    ),
-    ConversationModel(
-      lawyer: 'Dr. Marcos Alarcón',
-      caseNumber: 'Caso #LX-2024-7910',
-      time: 'Ayer',
-      preview: 'La documentación quedó completa para revisión.',
-      unreadCount: 0,
-      online: false,
-    ),
-  ];
+  final List<ConversationModel> conversations = [];
 
   bool get hasUnreadNotifications =>
       notifications.any((notification) => !notification.read);
@@ -262,6 +213,13 @@ class AppDataService extends ChangeNotifier {
       conversations[index].unreadCount = 0;
       notifyListeners();
     }
+  }
+
+  void replaceConversations(List<ConversationModel> items) {
+    conversations
+      ..clear()
+      ..addAll(items);
+    notifyListeners();
   }
 
   void addUnreadMessage(int index, {int amount = 1}) {
