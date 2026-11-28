@@ -99,7 +99,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   caseItem.estadoCaso != 'cancelado',
             )
             .toList();
-        final now = DateTime.now();
+        // Incluye la cita en curso (empezó hace menos de 2 horas) para poder entrar tarde.
+        final now = DateTime.now().subtract(const Duration(hours: 2));
         final appointment = snapshot.data!.appointments
             .where(
               (item) =>
@@ -553,7 +554,19 @@ class _HomeScreenState extends State<HomeScreen> {
     BuildContext context,
     BackendAppointment appointment,
   ) async {
-    final link = appointment.enlaceReunion;
+    var link = appointment.enlaceReunion;
+    // Citas antiguas sin enlace: el backend genera la sala (la misma para el abogado).
+    if (link == null || link.isEmpty) {
+      try {
+        link = await context.read<BackendRepository>().getMeetingRoom(
+          appointment.idCaso,
+          appointment.idCita,
+        );
+      } catch (_) {
+        link = null;
+      }
+      if (!context.mounted) return;
+    }
     if (link != null && link.isNotEmpty) {
       try {
         final opened = await launchUrl(

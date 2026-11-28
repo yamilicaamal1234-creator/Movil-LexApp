@@ -4256,20 +4256,32 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
   Future<void> _loadMeetingLink() async {
     if (_meetingLink != null || widget.caseId == null) return;
     try {
-      final appointments = await context
-          .read<BackendRepository>()
-          .getAppointments();
+      final repository = context.read<BackendRepository>();
+      final appointments = await repository.getAppointments();
+      // También sirve la cita que ya empezó (hasta 2 horas antes de ahora).
+      final desde = DateTime.now().subtract(const Duration(hours: 2));
       final appointment = appointments
           .where((item) => item.idCaso == widget.caseId)
-          .where((item) => item.fechaHora.isAfter(DateTime.now()))
+          .where((item) => item.fechaHora.isAfter(desde))
           .where(
             (item) =>
                 item.estadoCita == 'pendiente' ||
                 item.estadoCita == 'confirmada',
           )
           .firstOrNull;
-      if (!mounted || appointment?.enlaceReunion == null) return;
-      setState(() => _meetingLink = appointment!.enlaceReunion);
+      if (!mounted || appointment == null) return;
+      var link = appointment.enlaceReunion;
+      if (link == null || link.isEmpty) {
+        // Citas antiguas sin enlace: el backend genera la sala (la misma que usa el abogado).
+        link = await repository.getMeetingRoom(
+          appointment.idCaso,
+          appointment.idCita,
+        );
+      }
+      if (!mounted || link.isEmpty) return;
+      setState(() {
+        _meetingLink = link;
+      });
     } catch (error) {
       if (!mounted) return;
       setState(() => _permissionMessage = ApiService.parseError(error));

@@ -160,6 +160,16 @@ class BackendRepository {
     return BackendPayment.fromJson(_map(response.data));
   }
 
+  /// Sala de videollamada (Jitsi) de la cita: la misma que usa el abogado en la web.
+  /// Si la cita no tenía enlace, el backend lo genera.
+  Future<String> getMeetingRoom(int caseId, int appointmentId) async {
+    final response = await api.dio.post(
+      '/api/casos/$caseId/citas/$appointmentId/sala',
+    );
+    final data = _map(response.data);
+    return (data['sala'] ?? data['Sala'])?.toString() ?? '';
+  }
+
   /// Cancela una cita del caso. El backend avisa al abogado y lo deja en el historial.
   Future<void> cancelAppointment(int caseId, int appointmentId) async {
     await api.dio.patch(
