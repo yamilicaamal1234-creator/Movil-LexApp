@@ -346,6 +346,19 @@ class _HomeScreenState extends State<HomeScreen> {
                                         _joinAppointment(context, appointment),
                                     child: const Text('Entrar a la sala'),
                                   ),
+                                  const SizedBox(height: 6),
+                                  TextButton.icon(
+                                    onPressed: () =>
+                                        _cancelAppointment(appointment),
+                                    icon: const Icon(
+                                      Icons.event_busy_outlined,
+                                      color: AppColors.red,
+                                    ),
+                                    label: const Text(
+                                      'Cancelar cita',
+                                      style: TextStyle(color: AppColors.red),
+                                    ),
+                                  ),
                                 ],
                               ],
                             ),
@@ -486,6 +499,54 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       },
     );
+  }
+
+  /// Pide confirmación y cancela la cita; el abogado recibe el aviso.
+  Future<void> _cancelAppointment(BackendAppointment appointment) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancelar cita'),
+        content: Text(
+          '¿Cancelar la cita del caso #${appointment.idCaso} '
+          'del ${_formatDate(appointment.fechaHora)}? '
+          'Se avisará a tu abogado.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('No'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'Sí, cancelar',
+              style: TextStyle(color: AppColors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await context.read<BackendRepository>().cancelAppointment(
+        appointment.idCaso,
+        appointment.idCita,
+      );
+      messenger.showSnackBar(
+        const SnackBar(content: Text('La cita se canceló.')),
+      );
+      await _refresh();
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(ApiService.parseError(error)),
+          backgroundColor: AppColors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _joinAppointment(

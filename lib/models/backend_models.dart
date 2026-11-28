@@ -551,6 +551,13 @@ class BackendNotification {
   final bool leida;
   final DateTime fechaCreacion;
 
+  /// Caso al que se refiere, si el backend lo indica (columna id_caso).
+  final int? idCasoReferencia;
+
+  /// 'caso', 'solicitud', 'propuesta', 'factura', 'pago', 'cita', 'documento', 'mensaje'.
+  final String? tipoReferencia;
+  final int? idReferencia;
+
   const BackendNotification({
     required this.idNotificacion,
     required this.tipoNotificacion,
@@ -558,10 +565,15 @@ class BackendNotification {
     required this.mensaje,
     required this.leida,
     required this.fechaCreacion,
+    this.idCasoReferencia,
+    this.tipoReferencia,
+    this.idReferencia,
   });
 
-  /// El backend incluye "Caso #N" en el mensaje; sirve para abrir ese caso.
+  /// Caso a abrir: el que manda el backend o, en avisos antiguos, el "Caso #N"
+  /// que aparece en el mensaje.
   int? get idCaso {
+    if (idCasoReferencia != null && idCasoReferencia! > 0) return idCasoReferencia;
     final match = RegExp(r'Caso #(\d+)').firstMatch(mensaje);
     return match == null ? null : int.tryParse(match.group(1)!);
   }
@@ -574,6 +586,9 @@ class BackendNotification {
         mensaje: _string(_value(json, 'mensaje')),
         leida: _value(json, 'leida') == true,
         fechaCreacion: _date(_value(json, 'fechaCreacion')),
+        idCasoReferencia: _optionalInt(_value(json, 'idCaso')),
+        tipoReferencia: _nullableString(_value(json, 'tipoReferencia')),
+        idReferencia: _optionalInt(_value(json, 'idReferencia')),
       );
 }
 

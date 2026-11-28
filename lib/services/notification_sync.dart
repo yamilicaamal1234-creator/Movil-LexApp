@@ -28,6 +28,15 @@ AppNotificationModel _toAppNotification(BackendNotification item) {
       route = AppRoutes.additionalCharge;
       arguments = caseId == null ? null : {'caseId': caseId};
       break;
+    // Mis casos → pestaña Propuestas (2) o Solicitudes (1).
+    case 'nueva_propuesta':
+      route = AppRoutes.m12Cases;
+      arguments = {'tab': 2};
+      break;
+    case 'solicitud_rechazada':
+      route = AppRoutes.m12Cases;
+      arguments = {'tab': 1};
+      break;
     default:
       route = caseId == null ? '' : AppRoutes.caseDetail;
       arguments = caseId;

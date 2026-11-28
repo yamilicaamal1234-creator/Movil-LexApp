@@ -24,11 +24,27 @@ class _CasesScreenState extends State<CasesScreen>
   bool _authenticationRequired = false;
   String? _error;
 
+  bool _tabFromRouteApplied = false;
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     _cargarDatos();
+  }
+
+  /// Permite abrir una pestaña desde una notificación:
+  /// arguments {'tab': 0} casos activos, 1 solicitudes, 2 propuestas.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_tabFromRouteApplied) return;
+    _tabFromRouteApplied = true;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    final tab = args is Map ? int.tryParse(args['tab']?.toString() ?? '') : null;
+    if (tab != null && tab >= 0 && tab < _tabController.length) {
+      _tabController.index = tab;
+    }
   }
 
   @override
@@ -124,6 +140,13 @@ class _CasesScreenState extends State<CasesScreen>
           ),
         ),
       );
+
+      // Al aceptar, el backend crea el caso: se recarga todo para que aparezca
+      // en "Casos activos" y se muestra esa pestaña.
+      if (aceptar) {
+        await _cargarDatos();
+        if (mounted) _tabController.animateTo(0);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);

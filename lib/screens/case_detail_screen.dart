@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/routes/app_routes.dart';
 import '../core/theme/app_colors.dart';
 import '../models/backend_models.dart';
@@ -223,6 +224,15 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                     ),
                     title: Text(document.nombreArchivo),
                     subtitle: Text(document.tipoDocumento ?? 'Documento'),
+                    onTap: () => _openDocument(document, download: false),
+                    trailing: IconButton(
+                      tooltip: 'Descargar',
+                      icon: const Icon(
+                        Icons.download_rounded,
+                        color: AppColors.emerald,
+                      ),
+                      onPressed: () => _openDocument(document, download: true),
+                    ),
                   ),
                 ),
               const SizedBox(height: 12),
@@ -285,6 +295,14 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   onPressed: () => _finalizeCase(detail),
                   icon: const Icon(Icons.rate_review_outlined),
                   label: const Text('Finalizar y calificar caso'),
+                )
+              // Si el abogado cerró el caso, el cliente todavía puede calificarlo
+              // (el backend responde "ya fue calificado" si ya lo hizo).
+              else if (detail.estadoCaso == 'cerrado')
+                ElevatedButton.icon(
+                  onPressed: () => _finalizeCase(detail, soloCalificar: true),
+                  icon: const Icon(Icons.star_outline_rounded),
+                  label: const Text('Calificar al abogado'),
                 ),
             ],
           ),
@@ -293,14 +311,19 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     ),
   );
 
-  Future<void> _finalizeCase(BackendCaseDetail detail) async {
+  Future<void> _finalizeCase(
+    BackendCaseDetail detail, {
+    bool soloCalificar = false,
+  }) async {
     final commentController = TextEditingController();
     var rating = 5;
     final result = await showDialog<(int, String)>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Calificar y finalizar caso'),
+          title: Text(
+            soloCalificar ? 'Calificar al abogado' : 'Calificar y finalizar caso',
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -325,7 +348,7 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 minLines: 2,
                 maxLines: 4,
                 decoration: const InputDecoration(
-                  labelText: 'Comentario',
+                  labelText: 'Comentario (opcional)',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -347,14 +370,12 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
         ),
       ),
     );
-    commentController.dispose();
+    // El diálogo sigue animando su cierre con este controlador: se libera
+    // después del siguiente cuadro para no usarlo ya liberado.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => commentController.dispose(),
+    );
     if (result == null || !mounted) return;
-    if (result.$2.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Escribe un comentario para continuar.')),
-      );
-      return;
-    }
 
     try {
       await context.read<BackendRepository>().finalizeCase(
@@ -365,8 +386,12 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Caso finalizado y reseña enviada.'),
+        SnackBar(
+          content: Text(
+            soloCalificar
+                ? 'Gracias, tu reseña se envió.'
+                : 'Caso finalizado y reseña enviada.',
+          ),
           backgroundColor: AppColors.emerald,
         ),
       );
@@ -374,6 +399,41 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ApiService.parseError(error)),
+          backgroundColor: AppColors.red,
+        ),
+      );
+    }
+  }
+
+  /// Pide al backend un enlace temporal y abre el documento (o lo descarga)
+  /// en el navegador o la app del sistema.
+  Future<void> _openDocument(
+    BackendDocument document, {
+    required bool download,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repository = context.read<BackendRepository>();
+    try {
+      final links = await repository.getDocumentUrl(
+        document.idCaso,
+        document.idDocumento,
+      );
+      final link = download ? links.urlDescarga : links.url;
+      final opened =
+          link.isNotEmpty &&
+          await launchUrl(
+            Uri.parse(link),
+            mode: LaunchMode.externalApplication,
+          );
+      if (!opened) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('No se pudo abrir el documento.')),
+        );
+      }
+    } catch (error) {
+      messenger.showSnackBar(
         SnackBar(
           content: Text(ApiService.parseError(error)),
           backgroundColor: AppColors.red,

@@ -108,6 +108,22 @@ class BackendRepository {
     ).map((item) => BackendDocument.fromJson(_map(item))).toList();
   }
 
+  /// Enlaces temporales (10 min) para ver o descargar un documento del caso.
+  /// Los archivos están en un bucket privado: sin este enlace no se pueden abrir.
+  Future<({String url, String urlDescarga})> getDocumentUrl(
+    int caseId,
+    int documentId,
+  ) async {
+    final response = await api.dio.get(
+      '/api/casos/$caseId/documentos/$documentId/url',
+    );
+    final data = _map(response.data);
+    final url = (data['url'] ?? data['Url'])?.toString() ?? '';
+    final download =
+        (data['urlDescarga'] ?? data['UrlDescarga'])?.toString() ?? url;
+    return (url: url, urlDescarga: download);
+  }
+
   Future<BackendContract> getContract(int caseId) async {
     final response = await api.dio.get('/api/Contratos/caso/$caseId');
     return BackendContract.fromJson(_map(response.data));
@@ -142,6 +158,14 @@ class BackendRepository {
       },
     );
     return BackendPayment.fromJson(_map(response.data));
+  }
+
+  /// Cancela una cita del caso. El backend avisa al abogado y lo deja en el historial.
+  Future<void> cancelAppointment(int caseId, int appointmentId) async {
+    await api.dio.patch(
+      '/api/casos/$caseId/citas/$appointmentId/estado',
+      data: {'estadoCita': 'cancelada'},
+    );
   }
 
   /// Cobros (facturas) que el abogado emitió para el caso.
@@ -225,7 +249,8 @@ class BackendRepository {
         'IdCaso': caseId,
         'IdAbogado': lawyerId,
         'Calificacion': rating,
-        'Comentario': comment,
+        // Opcional: vacío se manda como null.
+        'Comentario': comment.trim().isEmpty ? null : comment.trim(),
       },
     );
     return BackendReview.fromJson(_map(response.data));
