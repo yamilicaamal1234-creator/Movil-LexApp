@@ -89,6 +89,41 @@ class BackendRepository {
     return BackendMessage.fromJson(_map(response.data));
   }
 
+  /// Envía un archivo (PDF, JPG o PNG, máx. 10 MB) al chat del caso, con texto opcional.
+  Future<BackendMessage> sendAttachment(
+    int caseId, {
+    required List<int> bytes,
+    required String fileName,
+    String? text,
+  }) async {
+    final formData = FormData.fromMap({
+      'archivo': MultipartFile.fromBytes(bytes, filename: fileName),
+      if (text != null && text.trim().isNotEmpty) 'mensajeTexto': text.trim(),
+    });
+    final response = await api.dio.post(
+      '/api/casos/$caseId/mensajes/adjunto',
+      data: formData,
+      options: Options(contentType: 'multipart/form-data'),
+    );
+    return BackendMessage.fromJson(_map(response.data));
+  }
+
+  /// Enlaces temporales (10 min) para ver o descargar el adjunto de un mensaje.
+  Future<({String url, String urlDescarga})> getAttachmentUrl(
+    int caseId,
+    int messageId,
+  ) async {
+    final response = await api.dio.get(
+      '/api/casos/$caseId/mensajes/$messageId/adjunto',
+    );
+    final data = _map(response.data);
+    final url = (data['url'] ?? data['Url'])?.toString() ?? '';
+    return (
+      url: url,
+      urlDescarga: (data['urlDescarga'] ?? data['UrlDescarga'])?.toString() ?? url,
+    );
+  }
+
   Future<BackendUnreadMessages> getUnreadMessages(int caseId) async {
     final response = await api.dio.get('/api/casos/$caseId/mensajes/no-leidos');
     return BackendUnreadMessages.fromJson(_map(response.data));

@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/routes/app_routes.dart';
 import '../core/theme/app_colors.dart';
 import '../models/backend_models.dart';
@@ -125,6 +127,94 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  /// Elige un PDF o imagen y lo envía al chat (con el texto escrito, si hay).
+  Future<void> _sendAttachment() async {
+    final caseId = _caseId;
+    if (caseId == null || _sending) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final repository = context.read<BackendRepository>();
+    final result = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
+      withData: true,
+      dialogTitle: 'Adjuntar archivo',
+    );
+    final file = result?.files.firstOrNull;
+    if (!mounted || file == null) return;
+    final bytes = file.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('No se pudo leer el archivo.')),
+      );
+      return;
+    }
+    if (bytes.length > 10 * 1024 * 1024) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('El archivo no puede pesar más de 10 MB.')),
+      );
+      return;
+    }
+    final text = _messageController.text.trim();
+    final warning = text.isEmpty
+        ? null
+        : ContactValidator.findRestrictedContact(text);
+    if (warning != null) {
+      messenger.showSnackBar(SnackBar(content: Text(warning)));
+      return;
+    }
+
+    setState(() => _sending = true);
+    try {
+      await repository.sendAttachment(
+        caseId,
+        bytes: bytes,
+        fileName: file.name,
+        text: text,
+      );
+      if (!mounted) return;
+      _messageController.clear();
+      await _refresh();
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.red,
+          content: Text(ApiService.parseError(error)),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  /// Abre el adjunto de un mensaje con su enlace firmado.
+  Future<void> _openAttachment(BackendMessage message) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final links = await context.read<BackendRepository>().getAttachmentUrl(
+        message.idCaso,
+        message.idMensaje,
+      );
+      final opened =
+          links.url.isNotEmpty &&
+          await launchUrl(
+            Uri.parse(links.url),
+            mode: LaunchMode.externalApplication,
+          );
+      if (!opened) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('No se pudo abrir el archivo.')),
+        );
+      }
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.red,
+          content: Text(ApiService.parseError(error)),
+        ),
+      );
+    }
+  }
+
   @override
   void dispose() {
     _messageController.dispose();
@@ -198,6 +288,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                 message: message,
                                 isMine:
                                     message.idRemitente == data.currentUserId,
+                                onOpenAttachment: () =>
+                                    _openAttachment(message),
                               );
                             },
                           ),
@@ -208,6 +300,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                       child: Row(
                         children: [
+                          IconButton(
+                            tooltip: 'Adjuntar archivo',
+                            onPressed: _sending ? null : _sendAttachment,
+                            icon: const Icon(Icons.attach_file_rounded),
+                          ),
                           Expanded(
                             child: TextField(
                               controller: _messageController,
@@ -281,10 +378,15 @@ class _ConversationData {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message, required this.isMine});
+  const _MessageBubble({
+    required this.message,
+    required this.isMine,
+    required this.onOpenAttachment,
+  });
 
   final BackendMessage message;
   final bool isMine;
+  final VoidCallback onOpenAttachment;
 
   @override
   Widget build(BuildContext context) => Align(
@@ -303,12 +405,45 @@ class _MessageBubble extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            message.mensajeTexto,
-            style: TextStyle(
-              color: isMine ? AppColors.white : AppColors.textPrimary,
+          if (message.archivoUrl != null && message.archivoUrl!.isNotEmpty) ...[
+            InkWell(
+              onTap: onOpenAttachment,
+              borderRadius: BorderRadius.circular(8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    (message.archivoNombre ?? '').toLowerCase().endsWith('.pdf')
+                        ? Icons.picture_as_pdf_rounded
+                        : Icons.image_rounded,
+                    color: isMine ? AppColors.white : AppColors.emerald,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      message.archivoNombre ?? 'Archivo',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isMine ? AppColors.white : AppColors.emerald,
+                        fontWeight: FontWeight.w700,
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+            if (message.mensajeTexto != message.archivoNombre)
+              const SizedBox(height: 6),
+          ],
+          // Si solo se mandó el archivo, el texto es su nombre: no se repite.
+          if (message.mensajeTexto != message.archivoNombre)
+            Text(
+              message.mensajeTexto,
+              style: TextStyle(
+                color: isMine ? AppColors.white : AppColors.textPrimary,
+              ),
+            ),
           const SizedBox(height: 4),
           Text(
             '${message.fechaHora.hour.toString().padLeft(2, '0')}:'
