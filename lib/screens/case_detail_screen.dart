@@ -206,9 +206,27 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   ),
                 ),
               const SizedBox(height: 20),
-              const Text(
-                'Documentos',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Documentos',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      await Navigator.pushNamed(
+                        context,
+                        AppRoutes.documents,
+                        arguments: {'caseId': detail.idCaso},
+                      );
+                      if (mounted) _reload();
+                    },
+                    icon: const Icon(Icons.upload_file_rounded),
+                    label: const Text('Subir'),
+                  ),
+                ],
               ),
               if (data.documents.isEmpty)
                 const ListTile(
@@ -223,7 +241,14 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                       color: AppColors.emerald,
                     ),
                     title: Text(document.nombreArchivo),
-                    subtitle: Text(document.tipoDocumento ?? 'Documento'),
+                    subtitle: Text(
+                      switch (document.estado) {
+                        'pendiente_revision' => 'Pendiente de revisión',
+                        'requiere_correccion' =>
+                          'Requiere corrección: ${document.motivoRechazo ?? ''}',
+                        _ => document.tipoDocumento ?? 'Documento',
+                      },
+                    ),
                     onTap: () => _openDocument(document, download: false),
                     trailing: IconButton(
                       tooltip: 'Descargar',

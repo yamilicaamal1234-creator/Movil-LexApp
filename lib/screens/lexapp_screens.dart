@@ -2480,25 +2480,6 @@ class _SearchLawyerScreenState extends State<SearchLawyerScreen> {
   }
 }
 
-class _Chip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  const _Chip(this.label, [this.selected = false]);
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 8),
-    child: ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      selectedColor: AppColors.emerald,
-      labelStyle: TextStyle(
-        color: selected ? AppColors.white : AppColors.slate,
-        fontWeight: FontWeight.w700,
-      ),
-    ),
-  );
-}
-
 class LawyerProfileScreen extends StatefulWidget {
   const LawyerProfileScreen({super.key});
   @override
@@ -3563,6 +3544,10 @@ class _Timeline extends StatelessWidget {
   );
 }
 
+/// Documentos de los casos del cliente (GET /api/casos/{id}/documentos).
+/// El cliente puede abrirlos o descargarlos (enlace firmado del backend) y subir
+/// los suyos: quedan "Pendiente de revisión" hasta que el abogado los revisa.
+/// Acepta en la ruta {'caseId': N} para abrir ese caso.
 class CaseDocumentsScreen extends StatefulWidget {
   const CaseDocumentsScreen({super.key});
   @override
@@ -3570,22 +3555,165 @@ class CaseDocumentsScreen extends StatefulWidget {
 }
 
 class _CaseDocumentsScreenState extends State<CaseDocumentsScreen> {
-  final List<PlatformFile> _uploadedFiles = [];
+  late BackendRepository _repository;
+  Future<List<BackendCase>>? _casesFuture;
+  Future<List<BackendDocument>>? _documentsFuture;
+  int? _caseId;
+  bool _uploading = false;
 
-  Future<void> _pickDocument() async {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_casesFuture != null) return;
+    _repository = context.read<BackendRepository>();
+    final args = ModalRoute.of(context)?.settings.arguments;
+    _caseId = args is int
+        ? args
+        : args is Map
+        ? int.tryParse((args['caseId'] ?? args['idCaso'])?.toString() ?? '')
+        : null;
+    _casesFuture = _loadCases();
+  }
+
+  Future<List<BackendCase>> _loadCases() async {
+    final cases = await _repository.getCases();
+    final active = cases
+        .where(
+          (item) =>
+              item.estadoCaso != 'cerrado' && item.estadoCaso != 'cancelado',
+        )
+        .toList();
+    final list = active.isEmpty ? cases : active;
+    if (!list.any((item) => item.idCaso == _caseId)) {
+      _caseId = list.firstOrNull?.idCaso;
+    }
+    if (_caseId != null) _documentsFuture = _repository.getDocuments(_caseId!);
+    return list;
+  }
+
+  void _selectCase(int? caseId) => setState(() {
+    _caseId = caseId;
+    _documentsFuture = caseId == null ? null : _repository.getDocuments(caseId);
+  });
+
+  void _reloadDocuments() => _selectCase(_caseId);
+
+  Future<void> _upload() async {
+    final caseId = _caseId;
+    if (caseId == null || _uploading) return;
+    final messenger = ScaffoldMessenger.of(context);
     final result = await FilePicker.pickFiles(
-      type: FileType.any,
-      allowMultiple: true,
-      withData: false,
-      withReadStream: false,
-      dialogTitle: 'Seleccionar documentos reales',
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
+      withData: true,
+      dialogTitle: 'Selecciona un documento',
     );
-    if (!mounted || result == null || result.files.isEmpty) return;
-    setState(() => _uploadedFiles.insertAll(0, result.files));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '${result.files.length} archivo${result.files.length == 1 ? '' : 's'} agregado${result.files.length == 1 ? '' : 's'} al expediente',
+    final file = result?.files.firstOrNull;
+    if (!mounted || file == null) return;
+    final bytes = file.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('No se pudo leer el archivo.')),
+      );
+      return;
+    }
+    if (bytes.length > 10 * 1024 * 1024) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('El archivo no puede pesar más de 10 MB.'),
+        ),
+      );
+      return;
+    }
+    setState(() => _uploading = true);
+    try {
+      await _repository.uploadDocument(
+        caseId: caseId,
+        bytes: bytes,
+        fileName: file.name,
+        tipoDocumento: 'cliente',
+      );
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Documento enviado. Tu abogado lo revisará.'),
+          backgroundColor: AppColors.emerald,
+        ),
+      );
+      if (mounted) _reloadDocuments();
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(ApiService.parseError(error)),
+          backgroundColor: AppColors.red,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _open(BackendDocument document, {required bool download}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final links = await _repository.getDocumentUrl(
+        document.idCaso,
+        document.idDocumento,
+      );
+      final link = download ? links.urlDescarga : links.url;
+      final opened =
+          link.isNotEmpty &&
+          await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
+      if (!opened) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('No se pudo abrir el documento.')),
+        );
+      }
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(ApiService.parseError(error)),
+          backgroundColor: AppColors.red,
+        ),
+      );
+    }
+  }
+
+  static (String, Color) _estado(String estado) => switch (estado) {
+    'pendiente_revision' => ('Pendiente de revisión', const Color(0xFFD97706)),
+    'requiere_correccion' => ('Requiere corrección', AppColors.red),
+    _ => ('Revisado', AppColors.emerald),
+  };
+
+  Widget _documentTile(BackendDocument document) {
+    final (etiqueta, color) = _estado(document.estado);
+    final esPdf = document.nombreArchivo.toLowerCase().endsWith('.pdf');
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          esPdf ? Icons.picture_as_pdf_rounded : Icons.image_rounded,
+          color: AppColors.emerald,
+        ),
+        title: Text(
+          document.nombreArchivo,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${document.subidoPorCliente ? 'Subido por ti' : 'Subido por tu abogado'} · $etiqueta',
+              style: TextStyle(color: color, fontWeight: FontWeight.w600),
+            ),
+            if (document.motivoRechazo != null)
+              Text('Corrección: ${document.motivoRechazo}'),
+          ],
+        ),
+        onTap: () => _open(document, download: false),
+        trailing: IconButton(
+          tooltip: 'Descargar',
+          icon: const Icon(Icons.download_rounded, color: AppColors.emerald),
+          onPressed: () => _open(document, download: true),
         ),
       ),
     );
@@ -3593,122 +3721,108 @@ class _CaseDocumentsScreenState extends State<CaseDocumentsScreen> {
 
   @override
   Widget build(BuildContext context) => _Page(
-    title: '#LX-2024-8841 • Documentos',
+    title: 'Documentos',
     actions: [
-      IconButton(onPressed: _pickDocument, icon: const Icon(Icons.add)),
+      IconButton(
+        tooltip: 'Subir documento',
+        onPressed: _caseId == null || _uploading ? null : _upload,
+        icon: _uploading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.upload_file_rounded),
+      ),
     ],
-    child: Column(
-      children: [
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 44,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: const [
-              _Chip('Todos', true),
-              _Chip('Contratos'),
-              _Chip('Identificación'),
-              _Chip('Legal'),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              _document(context, 'adenda_clausula_penal.pdf', true),
-              _document(context, 'contrato_arrendamiento.pdf', false),
-              _document(context, 'identificacion_cliente.pdf', false),
-              for (final file in _uploadedFiles) _uploadedDocument(file),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: ElevatedButton.icon(
-            onPressed: _pickDocument,
-            icon: const Icon(Icons.upload_file),
-            label: const Text('+ Subir nuevo documento'),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _uploadedDocument(PlatformFile file) {
-    final bytes = file.size;
-    final size = bytes < 1024
-        ? '$bytes B'
-        : bytes < 1024 * 1024
-        ? '${(bytes / 1024).toStringAsFixed(1)} KB'
-        : '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    return Card(
-      child: ListTile(
-        onTap: () => DocumentViewerModal.show(
-          context,
-          fileName: file.name,
-          size: size,
-          isPending: false,
-        ),
-        leading: const Icon(
-          Icons.attach_file_rounded,
-          color: AppColors.emerald,
-        ),
-        title: Text(
-          file.name,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-        subtitle: Text('$size • Archivo agregado'),
-        trailing: IconButton(
-          icon: const Icon(Icons.download_rounded, color: AppColors.emerald),
-          tooltip: 'Ver y descargar',
-          onPressed: () => DocumentViewerModal.show(
-            context,
-            fileName: file.name,
-            size: size,
-            isPending: false,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _document(BuildContext context, String name, bool pending) => Card(
-    child: ListTile(
-      onTap: () =>
-          DocumentViewerModal.show(context, fileName: name, isPending: pending),
-      leading: const Icon(Icons.picture_as_pdf_outlined, color: AppColors.red),
-      title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-      subtitle: pending
-          ? const Text(
-              'Pendiente de tu firma • Toca para revisar',
-              style: TextStyle(color: AppColors.red),
-            )
-          : const Text(
-              'Documento certificado • Toca para ver',
-              style: TextStyle(color: AppColors.slate, fontSize: 12),
+    child: FutureBuilder<List<BackendCase>>(
+      future: _casesFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                ApiService.parseError(snapshot.error),
+                textAlign: TextAlign.center,
+              ),
             ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.visibility_outlined, size: 20),
-            tooltip: 'Visualizar documento',
-            onPressed: () => DocumentViewerModal.show(
-              context,
-              fileName: name,
-              isPending: pending,
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final cases = snapshot.data!;
+        if (cases.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Cuando tengas un caso, aquí verás sus documentos.',
+                textAlign: TextAlign.center,
+              ),
             ),
-          ),
-          if (pending)
-            TextButton(
-              onPressed: () =>
-                  Navigator.pushNamed(context, AppRoutes.signature),
-              child: const Text('Firmar'),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: DropdownButtonFormField<int>(
+                initialValue: _caseId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Caso'),
+                items: [
+                  for (final item in cases)
+                    DropdownMenuItem(
+                      value: item.idCaso,
+                      child: Text(
+                        'Caso #${item.idCaso} · ${item.titulo}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: _selectCase,
+              ),
             ),
-        ],
-      ),
+            Expanded(
+              child: FutureBuilder<List<BackendDocument>>(
+                future: _documentsFuture,
+                builder: (context, docs) {
+                  if (docs.hasError) {
+                    return Center(
+                      child: Text(ApiService.parseError(docs.error)),
+                    );
+                  }
+                  if (!docs.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final list = docs.data!;
+                  return RefreshIndicator(
+                    onRefresh: () async => _reloadDocuments(),
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                      children: [
+                        if (list.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 32),
+                            child: Text(
+                              'Este caso todavía no tiene documentos. '
+                              'Sube los que te pida tu abogado con el botón de arriba.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        for (final document in list) _documentTile(document),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     ),
   );
 }

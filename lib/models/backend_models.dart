@@ -409,6 +409,13 @@ class BackendDocument {
   final String? tipoDocumento;
   final DateTime fechaSubida;
 
+  /// 'pendiente_revision' | 'revisado' | 'requiere_correccion'
+  final String estado;
+
+  /// Nota del abogado cuando pide corrección.
+  final String? motivoRechazo;
+  final bool subidoPorCliente;
+
   const BackendDocument({
     required this.idDocumento,
     required this.idCaso,
@@ -416,6 +423,9 @@ class BackendDocument {
     required this.rutaArchivo,
     this.tipoDocumento,
     required this.fechaSubida,
+    this.estado = 'revisado',
+    this.motivoRechazo,
+    this.subidoPorCliente = false,
   });
 
   factory BackendDocument.fromJson(Map<String, dynamic> json) =>
@@ -426,6 +436,9 @@ class BackendDocument {
         rutaArchivo: _string(_value(json, 'rutaArchivo')),
         tipoDocumento: _nullableString(_value(json, 'tipoDocumento')),
         fechaSubida: _date(_value(json, 'fechaSubida')),
+        estado: _nullableString(_value(json, 'estado')) ?? 'revisado',
+        motivoRechazo: _nullableString(_value(json, 'motivoRechazo')),
+        subidoPorCliente: _value(json, 'subidoPorCliente') == true,
       );
 }
 

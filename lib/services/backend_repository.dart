@@ -266,15 +266,18 @@ class BackendRepository {
     return BackendReview.fromJson(_map(response.data));
   }
 
+  /// Sube un documento al caso. Lo que sube el cliente queda "pendiente de revisión"
+  /// hasta que el abogado lo revisa. Usa los bytes del archivo para que funcione
+  /// también en la versión web (Chrome), donde no hay ruta de archivo.
   Future<BackendDocument> uploadDocument({
     required int caseId,
-    required String filePath,
+    required List<int> bytes,
     required String fileName,
     String? tipoDocumento,
   }) async {
     final formData = FormData.fromMap({
-      'archivo': await MultipartFile.fromFile(filePath, filename: fileName),
-      if (tipoDocumento != null) 'tipo_documento': tipoDocumento,
+      'archivo': MultipartFile.fromBytes(bytes, filename: fileName),
+      if (tipoDocumento != null) 'tipoDocumento': tipoDocumento,
     });
     final response = await api.dio.post(
       '/api/casos/$caseId/documentos',
