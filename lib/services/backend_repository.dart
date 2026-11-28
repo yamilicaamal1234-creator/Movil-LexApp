@@ -124,16 +124,61 @@ class BackendRepository {
     return BackendContract.fromJson(_map(response.data));
   }
 
+  /// [invoiceId] liga el pago a un cobro (factura) concreto; el backend la
+  /// marca como pagada. Sin él, el backend busca un cobro con el mismo monto.
   Future<BackendPayment> processPayment({
     required int caseId,
     required double amount,
     required String paymentMethod,
+    int? invoiceId,
   }) async {
     final response = await api.dio.post(
       '/api/Pagos/procesar',
-      data: {'IdCaso': caseId, 'Monto': amount, 'MetodoPago': paymentMethod},
+      data: {
+        'IdCaso': caseId,
+        'Monto': amount,
+        'MetodoPago': paymentMethod,
+        if (invoiceId != null) 'IdFactura': invoiceId,
+      },
     );
     return BackendPayment.fromJson(_map(response.data));
+  }
+
+  /// Cobros (facturas) que el abogado emitió para el caso.
+  Future<List<BackendInvoice>> getInvoices(int caseId) async {
+    final response = await api.dio.get('/api/casos/$caseId/facturas');
+    return _list(
+      response.data,
+    ).map((item) => BackendInvoice.fromJson(_map(item))).toList();
+  }
+
+  /// Cobros por pagar (pendientes o vencidos) de todos los casos activos.
+  Future<List<BackendInvoice>> getPendingInvoices() async {
+    final cases = await getCases();
+    final active = cases.where(
+      (item) => item.estadoCaso != 'cerrado' && item.estadoCaso != 'cancelado',
+    );
+    final perCase = await Future.wait(
+      active.map((item) => getInvoices(item.idCaso)),
+    );
+    final pending = perCase.expand((list) => list).where((f) => f.porPagar);
+    return pending.toList()
+      ..sort((a, b) => a.fechaEmision.compareTo(b.fechaEmision));
+  }
+
+  Future<List<BackendNotification>> getNotifications() async {
+    final response = await api.dio.get('/api/notificaciones');
+    return _list(
+      response.data,
+    ).map((item) => BackendNotification.fromJson(_map(item))).toList();
+  }
+
+  Future<void> markNotificationRead(int notificationId) async {
+    await api.dio.patch('/api/notificaciones/$notificationId/leer');
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    await api.dio.patch('/api/notificaciones/leer-todas');
   }
 
   Future<List<BackendPayment>> getPaymentHistory() async {

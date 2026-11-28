@@ -93,11 +93,19 @@ class AppNotificationModel {
   final String route;
   bool read;
 
+  /// id_notificacion del backend (null en las locales).
+  final int? id;
+
+  /// Argumentos para la ruta (por ejemplo {'caseId': 4}).
+  final Object? arguments;
+
   AppNotificationModel({
     required this.title,
     required this.subtitle,
     required this.route,
     this.read = false,
+    this.id,
+    this.arguments,
   });
 }
 

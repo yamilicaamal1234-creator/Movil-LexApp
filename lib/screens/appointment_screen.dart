@@ -116,11 +116,11 @@ class _AppointmentScreenState extends State<AppointmentScreen> {
                   ),
                   const SizedBox(height: 12),
                   ElevatedButton(
-                    onPressed: () => setState(
-                      () => _casesFuture = context
+                    onPressed: () => setState(() {
+                      _casesFuture = context
                           .read<BackendRepository>()
-                          .getCases(),
-                    ),
+                          .getCases();
+                    }),
                     child: const Text('Reintentar'),
                   ),
                 ],

@@ -495,6 +495,88 @@ class BackendPayment {
   );
 }
 
+/// Cobro (factura) emitido por el abogado para un caso.
+/// GET /api/casos/{idCaso}/facturas
+class BackendInvoice {
+  final int idFactura;
+  final int idCaso;
+  final String numeroFactura;
+  final int totalCentavos;
+  final String estadoFactura;
+  final DateTime fechaEmision;
+  final DateTime? fechaVencimiento;
+  final DateTime? fechaPago;
+  final String concepto;
+  final bool esCobroAdicional;
+
+  const BackendInvoice({
+    required this.idFactura,
+    required this.idCaso,
+    required this.numeroFactura,
+    required this.totalCentavos,
+    required this.estadoFactura,
+    required this.fechaEmision,
+    required this.fechaVencimiento,
+    required this.fechaPago,
+    required this.concepto,
+    required this.esCobroAdicional,
+  });
+
+  double get totalPesos => totalCentavos / 100;
+
+  /// pendiente o vencida: el cliente todavía puede pagarla.
+  bool get porPagar =>
+      estadoFactura == 'pendiente' || estadoFactura == 'vencida';
+
+  factory BackendInvoice.fromJson(Map<String, dynamic> json) => BackendInvoice(
+    idFactura: _int(_value(json, 'idFactura')),
+    idCaso: _int(_value(json, 'idCaso')),
+    numeroFactura: _string(_value(json, 'numeroFactura')),
+    totalCentavos: _int(_value(json, 'totalCentavos')),
+    estadoFactura: _string(_value(json, 'estadoFactura')),
+    fechaEmision: _date(_value(json, 'fechaEmision')),
+    fechaVencimiento: _optionalDate(_value(json, 'fechaVencimiento')),
+    fechaPago: _optionalDate(_value(json, 'fechaPago')),
+    concepto: _string(_value(json, 'concepto')),
+    esCobroAdicional: _value(json, 'esCobroAdicional') == true,
+  );
+}
+
+/// Notificación real del usuario. GET /api/notificaciones
+class BackendNotification {
+  final int idNotificacion;
+  final String tipoNotificacion;
+  final String titulo;
+  final String mensaje;
+  final bool leida;
+  final DateTime fechaCreacion;
+
+  const BackendNotification({
+    required this.idNotificacion,
+    required this.tipoNotificacion,
+    required this.titulo,
+    required this.mensaje,
+    required this.leida,
+    required this.fechaCreacion,
+  });
+
+  /// El backend incluye "Caso #N" en el mensaje; sirve para abrir ese caso.
+  int? get idCaso {
+    final match = RegExp(r'Caso #(\d+)').firstMatch(mensaje);
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
+  factory BackendNotification.fromJson(Map<String, dynamic> json) =>
+      BackendNotification(
+        idNotificacion: _int(_value(json, 'idNotificacion')),
+        tipoNotificacion: _string(_value(json, 'tipoNotificacion')),
+        titulo: _string(_value(json, 'titulo')),
+        mensaje: _string(_value(json, 'mensaje')),
+        leida: _value(json, 'leida') == true,
+        fechaCreacion: _date(_value(json, 'fechaCreacion')),
+      );
+}
+
 class BackendAppointment {
   final int idCita;
   final int idCaso;

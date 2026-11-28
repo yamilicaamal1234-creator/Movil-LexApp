@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -7,6 +9,7 @@ import '../models/backend_models.dart';
 import '../services/api_service.dart';
 import '../services/app_data_service.dart';
 import '../services/backend_repository.dart';
+import '../services/notification_sync.dart';
 import 'main_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -35,6 +38,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final appointments = results[1] as List<BackendAppointment>;
     if (!mounted) return _HomeData(cases, appointments);
     final appData = context.read<AppDataService>();
+    // Punto de la campana: notificaciones reales del backend (no bloquea el inicio).
+    unawaited(syncNotifications(repository, appData));
     final name = cases.firstOrNull?.nombreCliente.trim();
     appData.updateProfile(
       appData.user.copyWith(
@@ -46,7 +51,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _refresh() async {
     final homeData = _loadHomeData();
-    setState(() => _homeData = homeData);
+    setState(() {
+      _homeData = homeData;
+    });
     await homeData;
   }
 

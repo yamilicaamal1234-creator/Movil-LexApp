@@ -88,7 +88,9 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _refresh() async {
     final conversation = await _loadConversation();
     if (!mounted) return;
-    setState(() => _conversation = Future.value(conversation));
+    setState(() {
+      _conversation = Future.value(conversation);
+    });
   }
 
   Future<void> _sendMessage() async {

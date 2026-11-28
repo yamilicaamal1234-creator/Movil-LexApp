@@ -18,6 +18,7 @@ import '../services/backend_repository.dart';
 import '../services/app_data_service.dart';
 import '../services/api_service.dart';
 import '../services/google_sign_in_service.dart';
+import '../services/notification_sync.dart';
 import '../models/lexapp_models.dart';
 import '../widgets/document_viewer_modal.dart';
 import 'main_screen.dart';
@@ -2028,19 +2029,73 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 }
 
-class NotificationsScreen extends StatelessWidget {
+class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
+
+  @override
+  State<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends State<NotificationsScreen> {
+  late final BackendRepository _repository;
+  late final AppDataService _appData;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _repository = context.read<BackendRepository>();
+    _appData = context.read<AppDataService>();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    await syncNotifications(_repository, _appData);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+    });
+  }
+
+  Future<void> _markAllRead() async {
+    _appData.markAllNotificationsRead();
+    try {
+      await _repository.markAllNotificationsRead();
+    } catch (_) {
+      // Se reintenta la próxima vez que se sincronice.
+    }
+  }
+
+  Future<void> _open(AppNotificationModel notification) async {
+    _appData.openNotification(notification);
+    final id = notification.id;
+    if (id != null) {
+      _repository.markNotificationRead(id).catchError((_) {});
+    }
+    if (notification.route.isEmpty) return;
+    await Navigator.pushNamed(
+      context,
+      notification.route,
+      arguments: notification.arguments,
+    );
+    if (mounted) _refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<AppDataService>(
       builder: (context, data, _) {
+        if (_loading && data.notifications.isEmpty) {
+          return const _Page(
+            title: 'Notificaciones',
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
         return _Page(
           title: 'Notificaciones',
           actions: [
             TextButton(
-              onPressed: data.notifications.isEmpty
-                  ? null
-                  : data.markAllNotificationsRead,
+              onPressed: data.hasUnreadNotifications ? _markAllRead : null,
               child: const Text('Marcar todas como leídas'),
             ),
           ],
@@ -2065,31 +2120,39 @@ class NotificationsScreen extends StatelessWidget {
                     ],
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: data.notifications.map((notification) {
-                    return Card(
-                      child: ListTile(
-                        leading: const CircleAvatar(
-                          backgroundColor: Color(0x1A00B87B),
-                          child: Icon(
-                            Icons.notifications_outlined,
-                            color: AppColors.emerald,
+              : RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: data.notifications.map((notification) {
+                      return Card(
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: const Color(0x1A00B87B),
+                            child: Icon(
+                              notification.read
+                                  ? Icons.notifications_none_outlined
+                                  : Icons.notifications_active_outlined,
+                              color: AppColors.emerald,
+                            ),
                           ),
+                          title: Text(
+                            notification.title,
+                            style: TextStyle(
+                              fontWeight: notification.read
+                                  ? FontWeight.w500
+                                  : FontWeight.w700,
+                            ),
+                          ),
+                          subtitle: Text(notification.subtitle),
+                          trailing: notification.route.isEmpty
+                              ? null
+                              : const Icon(Icons.chevron_right),
+                          onTap: () => _open(notification),
                         ),
-                        title: Text(
-                          notification.title,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Text(notification.subtitle),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () {
-                          data.openNotification(notification);
-                          Navigator.pushNamed(context, notification.route);
-                        },
-                      ),
-                    );
-                  }).toList(),
+                      );
+                    }).toList(),
+                  ),
                 ),
         );
       },
@@ -2801,11 +2864,11 @@ class _ContractScreenState extends State<ContractScreen> {
                   ),
                   const SizedBox(height: 12),
                   ElevatedButton(
-                    onPressed: () => setState(
-                      () => _contractFuture = context
+                    onPressed: () => setState(() {
+                      _contractFuture = context
                           .read<BackendRepository>()
-                          .getContract(_existingCaseId!),
-                    ),
+                          .getContract(_existingCaseId!);
+                    }),
                     child: const Text('Reintentar'),
                   ),
                 ],
@@ -2884,24 +2947,91 @@ class _PaymentScreenState extends State<PaymentScreen> {
   final _amountController = TextEditingController();
   int? _selectedCaseId;
   int? _initialCaseId;
+  int? _initialInvoiceId;
   String _method = 'tarjeta';
   bool _loading = false;
   bool _routeRead = false;
+
+  /// Cobros pendientes o vencidos del caso seleccionado.
+  List<BackendInvoice> _invoices = const [];
+
+  /// Cobro que se va a pagar; null = otro monto (honorarios sin cobro emitido).
+  int? _selectedInvoiceId;
+  bool _loadingInvoices = false;
+  late BackendRepository _repository;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_routeRead) return;
     _routeRead = true;
+    _repository = context.read<BackendRepository>();
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is Map) {
       _initialCaseId = int.tryParse(
         (args['caseId'] ?? args['idCaso'])?.toString() ?? '',
       );
+      _initialInvoiceId = int.tryParse(
+        (args['invoiceId'] ?? args['idFactura'])?.toString() ?? '',
+      );
       final amount = args['amount'] ?? args['monto'];
       if (amount is num) _amountController.text = amount.toStringAsFixed(2);
     }
     _casesFuture = _loadCases();
+  }
+
+  /// Carga los cobros por pagar del caso y preselecciona el indicado en la
+  /// ruta o el más antiguo, para no cobrar dos veces los honorarios.
+  Future<void> _loadInvoices(int? caseId) async {
+    if (caseId == null) {
+      _invoices = const [];
+      _selectedInvoiceId = null;
+      return;
+    }
+    List<BackendInvoice> pending;
+    try {
+      final all = await _repository.getInvoices(caseId);
+      pending = all.where((item) => item.porPagar).toList()
+        ..sort((a, b) => a.fechaEmision.compareTo(b.fechaEmision));
+    } catch (_) {
+      pending = const [];
+    }
+    _invoices = pending;
+    final preferred = pending
+        .where((item) => item.idFactura == _initialInvoiceId)
+        .firstOrNull;
+    final selected = preferred ?? pending.firstOrNull;
+    _selectedInvoiceId = selected?.idFactura;
+    if (selected != null) {
+      _amountController.text = selected.totalPesos.toStringAsFixed(2);
+    }
+  }
+
+  Future<void> _changeCase(int? caseId, List<BackendCase> cases) async {
+    final selectedCase = cases.where((item) => item.idCaso == caseId).firstOrNull;
+    setState(() {
+      _selectedCaseId = caseId;
+      _loadingInvoices = true;
+      _amountController.text =
+          selectedCase?.costoTotalPesos?.toStringAsFixed(2) ?? '';
+    });
+    await _loadInvoices(caseId);
+    if (!mounted) return;
+    setState(() {
+      _loadingInvoices = false;
+    });
+  }
+
+  void _changeInvoice(int? invoiceId) {
+    final invoice = _invoices
+        .where((item) => item.idFactura == invoiceId)
+        .firstOrNull;
+    setState(() {
+      _selectedInvoiceId = invoice?.idFactura;
+      if (invoice != null) {
+        _amountController.text = invoice.totalPesos.toStringAsFixed(2);
+      }
+    });
   }
 
   Future<List<BackendCase>> _loadCases() async {
@@ -2926,6 +3056,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         _amountController.text = selected!.costoTotalPesos!.toStringAsFixed(2);
       }
     }
+    await _loadInvoices(_selectedCaseId);
     return active;
   }
 
@@ -2946,6 +3077,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         caseId: caseId,
         amount: amount,
         paymentMethod: _method,
+        invoiceId: _selectedInvoiceId,
       );
       if (!mounted) return;
       await Navigator.pushNamedAndRemoveUntil(
@@ -3023,22 +3155,40 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     child: Text('Caso #${item.idCaso} · ${item.titulo}'),
                   ),
               ],
-              onChanged: (value) {
-                final selected = cases
-                    .where((item) => item.idCaso == value)
-                    .firstOrNull;
-                setState(() {
-                  _selectedCaseId = value;
-                  if (selected?.costoTotalPesos != null) {
-                    _amountController.text = selected!.costoTotalPesos!
-                        .toStringAsFixed(2);
-                  }
-                });
-              },
+              onChanged: (value) => _changeCase(value, cases),
             ),
             const SizedBox(height: 14),
+            if (_loadingInvoices)
+              const LinearProgressIndicator()
+            else if (_invoices.isNotEmpty)
+              DropdownButtonFormField<int>(
+                key: ValueKey('cobro-$_selectedCaseId'),
+                initialValue: _selectedInvoiceId ?? -1,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Cobro a pagar'),
+                items: [
+                  for (final invoice in _invoices)
+                    DropdownMenuItem(
+                      value: invoice.idFactura,
+                      child: Text(
+                        '${invoice.concepto} · '
+                        '\$${invoice.totalPesos.toStringAsFixed(2)}'
+                        '${invoice.estadoFactura == 'vencida' ? ' (vencido)' : ''}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  const DropdownMenuItem(
+                    value: -1,
+                    child: Text('Otro monto (sin cobro emitido)'),
+                  ),
+                ],
+                onChanged: (value) =>
+                    _changeInvoice(value == null || value < 0 ? null : value),
+              ),
+            if (_invoices.isNotEmpty) const SizedBox(height: 14),
             TextField(
               controller: _amountController,
+              readOnly: _selectedInvoiceId != null,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -3075,53 +3225,155 @@ class _PaymentScreenState extends State<PaymentScreen> {
   );
 }
 
-class AdditionalChargeScreen extends StatelessWidget {
+/// Cobros pendientes reales que el abogado emitió (GET /api/casos/{id}/facturas).
+/// Acepta en la ruta {'caseId': N} para mostrar solo los de ese caso.
+class AdditionalChargeScreen extends StatefulWidget {
   const AdditionalChargeScreen({super.key});
+
+  @override
+  State<AdditionalChargeScreen> createState() => _AdditionalChargeScreenState();
+}
+
+class _AdditionalChargeScreenState extends State<AdditionalChargeScreen> {
+  Future<List<BackendInvoice>>? _invoicesFuture;
+  int? _caseId;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_invoicesFuture != null) return;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map) {
+      _caseId = int.tryParse((args['caseId'] ?? args['idCaso'])?.toString() ?? '');
+    } else if (args is int) {
+      _caseId = args;
+    }
+    _invoicesFuture = _load();
+  }
+
+  Future<List<BackendInvoice>> _load() async {
+    final repository = context.read<BackendRepository>();
+    if (_caseId == null) return repository.getPendingInvoices();
+    final invoices = await repository.getInvoices(_caseId!);
+    return invoices.where((item) => item.porPagar).toList();
+  }
+
+  void _reload() => setState(() {
+    _invoicesFuture = _load();
+  });
+
   @override
   Widget build(BuildContext context) => _Page(
-    title: 'Cobro adicional',
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Card(
+    title: 'Cobros pendientes',
+    child: FutureBuilder<List<BackendInvoice>>(
+      future: _invoicesFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
             child: Padding(
-              padding: EdgeInsets.all(18),
+              padding: const EdgeInsets.all(24),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('Caso #1024', style: TextStyle(color: AppColors.slate)),
-                  SizedBox(height: 10),
                   Text(
-                    'Revisión y elaboración de documentación adicional',
+                    ApiService.parseError(snapshot.error),
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                   ),
-                  SizedBox(height: 16),
-                  Text(
-                    '\$1,500.00 MXN',
-                    style: TextStyle(
-                      fontSize: 26,
-                      color: AppColors.emerald,
-                      fontWeight: FontWeight.w800,
-                    ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    onPressed: _reload,
+                    child: const Text('Reintentar'),
                   ),
                 ],
               ),
             ),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final invoices = snapshot.data!;
+        if (invoices.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'No tienes cobros pendientes.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+        return RefreshIndicator(
+          onRefresh: () async => _reload(),
+          child: ListView.separated(
+            padding: const EdgeInsets.all(20),
+            itemCount: invoices.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final invoice = invoices[index];
+              final vencido = invoice.estadoFactura == 'vencida';
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Caso #${invoice.idCaso} · ${invoice.numeroFactura}',
+                        style: const TextStyle(color: AppColors.slate),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        invoice.concepto,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        '\$${invoice.totalPesos.toStringAsFixed(2)} MXN',
+                        style: const TextStyle(
+                          fontSize: 24,
+                          color: AppColors.emerald,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      if (invoice.fechaVencimiento != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '${vencido ? 'Venció' : 'Vence'} el '
+                          '${invoice.fechaVencimiento!.toLocal().toString().split(' ').first}',
+                          style: TextStyle(
+                            color: vencido ? AppColors.red : AppColors.slate,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      ElevatedButton(
+                        onPressed: () async {
+                          await Navigator.pushNamed(
+                            context,
+                            AppRoutes.payment,
+                            arguments: {
+                              'caseId': invoice.idCaso,
+                              'invoiceId': invoice.idFactura,
+                              'amount': invoice.totalPesos,
+                            },
+                          );
+                          if (mounted) _reload();
+                        },
+                        child: const Text('Pagar este cobro'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
-          const Spacer(),
-          ElevatedButton(
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.payment),
-            child: const Text('Continuar al pago'),
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton(
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.caseDetail),
-            child: const Text('Volver al caso'),
-          ),
-        ],
-      ),
+        );
+      },
     ),
   );
 }
@@ -3579,8 +3831,9 @@ class _SignatureScreenState extends State<SignatureScreen> {
                   ),
                   const SizedBox(height: 12),
                   ElevatedButton(
-                    onPressed: () =>
-                        setState(() => _signatureFuture = _loadSignatureData()),
+                    onPressed: () => setState(() {
+                      _signatureFuture = _loadSignatureData();
+                    }),
                     child: const Text('Reintentar'),
                   ),
                 ],

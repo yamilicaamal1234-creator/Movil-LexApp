@@ -158,33 +158,17 @@ class AppDataService extends ChangeNotifier {
     notifyListeners();
   }
 
-  final List<AppNotificationModel> notifications = [
-    AppNotificationModel(
-      title: 'Nuevo mensaje',
-      subtitle: 'Dra. Sofía Valenzuela',
-      route: '/chat',
-    ),
-    AppNotificationModel(
-      title: 'Documento pendiente de firma',
-      subtitle: 'adenda_clausula_penal.pdf',
-      route: '/signature',
-    ),
-    AppNotificationModel(
-      title: 'Solicitud de cobro adicional',
-      subtitle: 'Caso #1024',
-      route: '/additional-charge',
-    ),
-    AppNotificationModel(
-      title: 'Videollamada hoy a las 17:00',
-      subtitle: 'Caso #LX-2024-8841',
-      route: '/waiting-room',
-    ),
-    AppNotificationModel(
-      title: 'Actualización de caso',
-      subtitle: 'Documentación revisada',
-      route: '/case-detail',
-    ),
-  ];
+  /// Notificaciones reales del backend (GET /api/notificaciones).
+  /// Se llenan con [replaceNotifications] desde el inicio y la pantalla de
+  /// notificaciones; ya no hay datos de ejemplo.
+  final List<AppNotificationModel> notifications = [];
+
+  void replaceNotifications(List<AppNotificationModel> items) {
+    notifications
+      ..clear()
+      ..addAll(items);
+    notifyListeners();
+  }
 
   final List<ConversationModel> conversations = [];
 
@@ -197,12 +181,13 @@ class AppDataService extends ChangeNotifier {
 
   void openNotification(AppNotificationModel notification) {
     notification.read = true;
-    notifications.remove(notification);
     notifyListeners();
   }
 
   void markAllNotificationsRead() {
-    notifications.clear();
+    for (final notification in notifications) {
+      notification.read = true;
+    }
     notifyListeners();
   }
 

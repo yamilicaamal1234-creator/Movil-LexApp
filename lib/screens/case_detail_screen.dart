@@ -49,7 +49,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     return _CaseDetailData(detail, timeline, documents);
   }
 
-  void _reload() => setState(() => _details = _loadDetails(_caseId));
+  void _reload() => setState(() {
+    _details = _loadDetails(_caseId);
+  });
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -264,6 +266,18 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                 ),
                 icon: const Icon(Icons.payments_outlined),
                 label: const Text('Pagar honorarios'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Navigator.pushNamed(
+                    context,
+                    AppRoutes.additionalCharge,
+                    arguments: {'caseId': detail.idCaso},
+                  );
+                  if (mounted) _reload();
+                },
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Cobros pendientes'),
               ),
               if (detail.estadoCaso != 'cerrado' &&
                   detail.estadoCaso != 'cancelado')
