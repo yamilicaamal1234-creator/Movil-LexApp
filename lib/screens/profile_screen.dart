@@ -4,6 +4,7 @@ import '../core/routes/app_routes.dart';
 import '../core/theme/app_colors.dart';
 import '../services/app_data_service.dart';
 import '../services/api_service.dart';
+import '../services/backend_repository.dart';
 import '../core/theme/theme_mode_controller.dart';
 
 class ProfileScreen extends StatelessWidget {
@@ -155,6 +156,9 @@ class ProfileScreen extends StatelessWidget {
               const SizedBox(height: 18),
               TextButton(
                 onPressed: () async {
+                  // Revoca el token en el backend y borra las dos sesiones locales
+                  // (ApiClient del repositorio y ApiService).
+                  await context.read<BackendRepository>().logout();
                   await ApiService().clearSession();
                   if (context.mounted) {
                     Navigator.pushNamedAndRemoveUntil(

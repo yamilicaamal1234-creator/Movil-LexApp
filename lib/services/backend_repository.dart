@@ -274,7 +274,17 @@ class BackendRepository {
     return BackendDocument.fromJson(_map(response.data));
   }
 
-  Future<void> logout() => api.clearSession();
+  /// Revoca el token en el backend y luego borra la sesión local.
+  /// Si no hay red o el token ya no es válido, igual se cierra la sesión.
+  Future<void> logout() async {
+    try {
+      await api.dio.post('/api/auth/cerrar-sesion');
+    } catch (_) {
+      // Sin conexión o token vencido: no impide salir.
+    } finally {
+      await api.clearSession();
+    }
+  }
 
   static Map<String, dynamic> _map(dynamic value) {
     if (value is Map<String, dynamic>) return value;
