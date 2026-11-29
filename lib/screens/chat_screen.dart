@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../core/theme/app_colors.dart';
 import '../models/backend_models.dart';
 import '../services/api_service.dart';
 import '../services/backend_repository.dart';
+import '../services/realtime_service.dart';
 import '../core/validators/contact_validator.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -24,6 +26,58 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<_ConversationData>? _conversation;
   int? _caseId;
   bool _sending = false;
+
+  // Tiempo real (SignalR): mensajes nuevos, leídos y "escribiendo…" de este caso.
+  final List<StreamSubscription<Object?>> _subscriptions = [];
+  String? _typingName;
+  Timer? _typingTimer;
+  DateTime _lastTypingSent = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void initState() {
+    super.initState();
+    final realtime = context.read<RealtimeService>();
+    unawaited(realtime.connect());
+    _subscriptions.addAll([
+      realtime.messages.listen((message) {
+        if (message.idCaso != _caseId || !mounted) return;
+        _clearTyping();
+        unawaited(_refresh());
+      }),
+      realtime.readReceipts.listen((caseId) {
+        if (caseId == _caseId && mounted) unawaited(_refresh());
+      }),
+      realtime.typing.listen((event) {
+        if (event.caseId != _caseId || !mounted) return;
+        _typingTimer?.cancel();
+        setState(() {
+          _typingName = event.name;
+        });
+        _typingTimer = Timer(const Duration(seconds: 4), _clearTyping);
+      }),
+    ]);
+  }
+
+  void _clearTyping() {
+    _typingTimer?.cancel();
+    if (mounted && _typingName != null) {
+      setState(() {
+        _typingName = null;
+      });
+    }
+  }
+
+  /// Avisa al abogado que estoy escribiendo (como máximo cada 2.5 s).
+  void _onTextChanged(String value) {
+    final caseId = _caseId;
+    if (caseId == null || value.trim().isEmpty) return;
+    final now = DateTime.now();
+    if (now.difference(_lastTypingSent) < const Duration(milliseconds: 2500)) {
+      return;
+    }
+    _lastTypingSent = now;
+    unawaited(context.read<RealtimeService>().sendTyping(caseId));
+  }
 
   @override
   void didChangeDependencies() {
@@ -217,6 +271,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    for (final subscription in _subscriptions) {
+      subscription.cancel();
+    }
+    _typingTimer?.cancel();
     _messageController.dispose();
     super.dispose();
   }
@@ -294,6 +352,21 @@ class _ChatScreenState extends State<ChatScreen> {
                             },
                           ),
                   ),
+                  if (_typingName != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '${_typingName!.isEmpty ? 'Tu abogado' : _typingName} está escribiendo…',
+                          style: const TextStyle(
+                            color: AppColors.emerald,
+                            fontStyle: FontStyle.italic,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ),
                   SafeArea(
                     top: false,
                     child: Padding(
@@ -308,6 +381,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           Expanded(
                             child: TextField(
                               controller: _messageController,
+                              onChanged: _onTextChanged,
                               minLines: 1,
                               maxLines: 4,
                               textInputAction: TextInputAction.newline,

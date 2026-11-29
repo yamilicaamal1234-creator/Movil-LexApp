@@ -11,6 +11,7 @@ import 'core/routes/app_routes.dart';
 import 'core/network/api_client.dart';
 import 'services/backend_repository.dart';
 import 'services/api_service.dart';
+import 'services/realtime_service.dart';
 
 void main() => runApp(const LexApp());
 
@@ -25,6 +26,11 @@ class LexApp extends StatelessWidget {
         Provider<ApiClient>(create: (_) => ApiClient()),
         ProxyProvider<ApiClient, BackendRepository>(
           update: (_, api, __) => BackendRepository(api),
+        ),
+        // Chat y notificaciones en tiempo real (SignalR), compartido por toda la app.
+        Provider<RealtimeService>(
+          create: (context) => RealtimeService(context.read<ApiClient>()),
+          dispose: (_, realtime) => realtime.disconnect(),
         ),
         ChangeNotifierProvider(create: (_) => ChatService()),
         ChangeNotifierProvider(create: (_) => ChatbotService()),

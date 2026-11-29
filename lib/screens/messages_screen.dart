@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/routes/app_routes.dart';
@@ -7,6 +9,7 @@ import '../models/lexapp_models.dart';
 import '../services/api_service.dart';
 import '../services/app_data_service.dart';
 import '../services/backend_repository.dart';
+import '../services/realtime_service.dart';
 
 class MessagesScreen extends StatefulWidget {
   const MessagesScreen({super.key});
@@ -16,6 +19,7 @@ class MessagesScreen extends StatefulWidget {
 }
 
 class _MessagesScreenState extends State<MessagesScreen> {
+  List<StreamSubscription<Object?>> _realtimeSubs = const [];
   String filter = 'Todos';
   final searchController = TextEditingController();
   bool _loading = true;
@@ -26,10 +30,24 @@ class _MessagesScreenState extends State<MessagesScreen> {
   void initState() {
     super.initState();
     _loadConversations();
+    // Tiempo real: un mensaje nuevo o leído actualiza la lista (último mensaje y no leídos).
+    final realtime = context.read<RealtimeService>();
+    unawaited(realtime.connect());
+    _realtimeSubs = [
+      realtime.messages.listen((_) {
+        if (mounted) _loadConversations();
+      }),
+      realtime.readReceipts.listen((_) {
+        if (mounted) _loadConversations();
+      }),
+    ];
   }
 
   @override
   void dispose() {
+    for (final subscription in _realtimeSubs) {
+      subscription.cancel();
+    }
     searchController.dispose();
     super.dispose();
   }

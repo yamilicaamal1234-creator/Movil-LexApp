@@ -6,6 +6,7 @@ import 'package:lexapp/models/backend_models.dart';
 import 'package:lexapp/screens/home_screen.dart';
 import 'package:lexapp/services/app_data_service.dart';
 import 'package:lexapp/services/backend_repository.dart';
+import 'package:lexapp/services/realtime_service.dart';
 import 'package:provider/provider.dart';
 
 void main() {
@@ -24,6 +25,7 @@ void main() {
         providers: [
           ChangeNotifierProvider(create: (_) => AppDataService()),
           Provider<BackendRepository>(create: (_) => _FakeBackendRepository()),
+          Provider<RealtimeService>(create: (_) => _FakeRealtimeService()),
         ],
         child: const MaterialApp(home: Scaffold(body: HomeScreen())),
       ),
@@ -34,6 +36,14 @@ void main() {
     expect(find.text('Buscar abogado'), findsOneWidget);
     expect(find.text('Caso #17'), findsOneWidget);
   });
+}
+
+/// Sin conexión real al hub en las pruebas.
+class _FakeRealtimeService extends RealtimeService {
+  _FakeRealtimeService() : super(ApiClient());
+
+  @override
+  Future<void> connect() async {}
 }
 
 class _FakeBackendRepository extends BackendRepository {

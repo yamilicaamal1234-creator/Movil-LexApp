@@ -10,6 +10,7 @@ import '../services/api_service.dart';
 import '../services/app_data_service.dart';
 import '../services/backend_repository.dart';
 import '../services/notification_sync.dart';
+import '../services/realtime_service.dart';
 import 'main_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -21,11 +22,26 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   late Future<_HomeData> _homeData;
+  StreamSubscription<void>? _notificationsSub;
 
   @override
   void initState() {
     super.initState();
     _homeData = _loadHomeData();
+    // Tiempo real: se conecta al entrar a la app y la campana se actualiza sola.
+    final realtime = context.read<RealtimeService>();
+    final repository = context.read<BackendRepository>();
+    final appData = context.read<AppDataService>();
+    unawaited(realtime.connect());
+    _notificationsSub = realtime.notifications.listen(
+      (_) => unawaited(syncNotifications(repository, appData)),
+    );
+  }
+
+  @override
+  void dispose() {
+    _notificationsSub?.cancel();
+    super.dispose();
   }
 
   Future<_HomeData> _loadHomeData() async {
