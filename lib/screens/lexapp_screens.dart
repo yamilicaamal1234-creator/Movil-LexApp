@@ -2206,14 +2206,14 @@ class _SearchLawyerScreenState extends State<SearchLawyerScreen> {
       final lawyers = await ApiService().listarAbogados();
       if (!mounted) return;
       setState(() {
-        _allLawyers = lawyers.isNotEmpty ? lawyers : _getMockLawyers();
+        _allLawyers = lawyers;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       final errorMsg = ApiService.parseError(e);
       setState(() {
-        _allLawyers = _getMockLawyers();
+        _allLawyers = [];
         _loading = false;
         _error = errorMsg;
       });
@@ -2221,47 +2221,10 @@ class _SearchLawyerScreenState extends State<SearchLawyerScreen> {
         SnackBar(
           backgroundColor: AppColors.red,
           behavior: SnackBarBehavior.floating,
-          content: Text('$errorMsg - Mostrando catálogo de respaldo.'),
+          content: Text(errorMsg),
         ),
       );
     }
-  }
-
-  List<Map<String, dynamic>> _getMockLawyers() {
-    return [
-      {
-        'idAbogado': 1,
-        'nombreCompleto': 'Dra. Sofía Valenzuela',
-        'especialidades': ['Derecho Civil', 'Contratos'],
-        'bio':
-            'Universidad Nacional Autónoma. 8 años de experiencia. Litigios civiles y contratos de arrendamiento.',
-        'calificacionPromedio': 4.9,
-        'tarifaPorHoraCentavos': 6500,
-        'tarifaRealMxn': 65.0,
-        'experienciaAnios': 8,
-      },
-      {
-        'idAbogado': 2,
-        'nombreCompleto': 'Lic. María López',
-        'especialidades': ['Derecho Laboral'],
-        'bio':
-            'Especialista en despidos, indemnizaciones laborales y mediación sindical.',
-        'calificacionPromedio': 4.8,
-        'tarifaPorHoraCentavos': 5800,
-        'tarifaRealMxn': 58.0,
-        'experienciaAnios': 6,
-      },
-      {
-        'idAbogado': 3,
-        'nombreCompleto': 'Dr. Marcos Alarcón',
-        'especialidades': ['Derecho Penal', 'Familiar'],
-        'bio': 'Defensa penal y asesoría integral en derecho de familia.',
-        'calificacionPromedio': 4.7,
-        'tarifaPorHoraCentavos': 7500,
-        'tarifaRealMxn': 75.0,
-        'experienciaAnios': 10,
-      },
-    ];
   }
 
   List<Map<String, dynamic>> get _filteredLawyers {
@@ -2400,7 +2363,7 @@ class _SearchLawyerScreenState extends State<SearchLawyerScreen> {
     final exp = lawyer['experienciaAnios'] ?? 5;
     final fee =
         (lawyer['tarifaRealMxn'] as num?)?.toDouble() ??
-        (((lawyer['tarifaPorHoraCentavos'] ?? 6500) as num).toDouble() / 100.0);
+        (((lawyer['tarifaPorHoraCentavos'] ?? 0) as num).toDouble() / 100.0);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -2454,7 +2417,9 @@ class _SearchLawyerScreenState extends State<SearchLawyerScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  '\$${fee.toStringAsFixed(0)} MXN',
+                  fee > 0
+                      ? '\$${fee.toStringAsFixed(0)} MXN / h'
+                      : 'Tarifa a convenir',
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 18,
@@ -2501,18 +2466,6 @@ class _LawyerProfileScreenState extends State<LawyerProfileScreen> {
         if (id is int && _lawyer!['bio'] == null) {
           _fetchDetalle(id);
         }
-      } else {
-        _lawyer = {
-          'idAbogado': 1,
-          'nombreCompleto': 'Dra. Sofía Valenzuela',
-          'especialidades': ['Derecho Civil', 'Contratos'],
-          'bio':
-              'Universidad Nacional Autónoma. 8 años de experiencia en contratos, arrendamiento, familia y litigios civiles.',
-          'calificacionPromedio': 4.9,
-          'tarifaPorHoraCentavos': 6500,
-          'tarifaRealMxn': 65.0,
-          'experienciaAnios': 8,
-        };
       }
     }
   }
@@ -2535,10 +2488,21 @@ class _LawyerProfileScreenState extends State<LawyerProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final lawyer = _lawyer ?? {};
-    final name =
-        (lawyer['nombreCompleto'] ?? lawyer['name'] ?? 'Dra. Sofía Valenzuela')
-            .toString();
+    if (_lawyer == null) {
+      return _Page(
+        title: 'Perfil del abogado',
+        child: Center(
+          child: TextButton(
+            onPressed: () =>
+                Navigator.pushReplacementNamed(context, AppRoutes.search),
+            child: const Text('Elige un abogado en Buscar abogado'),
+          ),
+        ),
+      );
+    }
+    final lawyer = _lawyer!;
+    final name = (lawyer['nombreCompleto'] ?? lawyer['name'] ?? 'Abogado')
+        .toString();
     final specs =
         (lawyer['especialidades'] as List?)?.join(' • ') ?? 'Derecho Civil';
     final bio =
@@ -2547,7 +2511,7 @@ class _LawyerProfileScreenState extends State<LawyerProfileScreen> {
             .toString();
     final fee =
         (lawyer['tarifaRealMxn'] as num?)?.toDouble() ??
-        (((lawyer['tarifaPorHoraCentavos'] ?? 6500) as num).toDouble() / 100.0);
+        (((lawyer['tarifaPorHoraCentavos'] ?? 0) as num).toDouble() / 100.0);
     final idAbogado = (lawyer['idAbogado'] ?? lawyer['id'] ?? 1) as int;
 
     return _Page(
@@ -2602,9 +2566,7 @@ class _LawyerProfileScreenState extends State<LawyerProfileScreen> {
                       'tarifaRealMxn': fee,
                     },
                   ),
-                  child: Text(
-                    'Contratar asesoría (\$${fee.toStringAsFixed(0)} MXN)',
-                  ),
+                  child: const Text('Solicitar asesoría'),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton(
@@ -2624,10 +2586,7 @@ class ContractScreen extends StatefulWidget {
 }
 
 class _ContractScreenState extends State<ContractScreen> {
-  final _descController = TextEditingController(
-    text:
-        'Revisión y asesoría legal sobre términos de contratación y cláusulas civiles.',
-  );
+  final _descController = TextEditingController();
   String selected = 'Videoconsulta telemática';
   bool _loading = false;
   String? _error;
@@ -2702,7 +2661,14 @@ class _ContractScreenState extends State<ContractScreen> {
         ),
       );
 
-      Navigator.pushNamed(context, AppRoutes.payment);
+      // Aún no hay nada que pagar: el abogado revisa la solicitud y envía una
+      // propuesta con el costo. Se lleva al cliente a "Mis casos > Solicitudes".
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.m12Cases,
+        (route) => route.isFirst,
+        arguments: {'tab': 1},
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -2714,11 +2680,6 @@ class _ContractScreenState extends State<ContractScreen> {
           backgroundColor: AppColors.red,
           behavior: SnackBarBehavior.floating,
           content: Text(errorMsg),
-          action: SnackBarAction(
-            label: 'Continuar al pago',
-            textColor: Colors.white,
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.payment),
-          ),
         ),
       );
     }
@@ -2729,10 +2690,10 @@ class _ContractScreenState extends State<ContractScreen> {
     if (_existingCaseId != null) return _buildExistingContract();
     final routeArguments = ModalRoute.of(context)?.settings.arguments;
     final args = routeArguments is Map ? routeArguments : null;
-    final lawyerName =
-        args?['nombreAbogado']?.toString() ?? 'Dra. Sofía Valenzuela';
-    final idAbogado = int.tryParse(args?['idAbogado']?.toString() ?? '') ?? 1;
-    final fee = (args?['tarifaRealMxn'] as num?)?.toDouble() ?? 65.0;
+    final idAbogado = int.tryParse(args?['idAbogado']?.toString() ?? '');
+    if (idAbogado == null) return _buildSinAbogado();
+    final lawyerName = args?['nombreAbogado']?.toString() ?? 'Abogado';
+    final fee = (args?['tarifaRealMxn'] as num?)?.toDouble();
 
     return _Page(
       title: 'Solicitar asesoría',
@@ -2746,18 +2707,19 @@ class _ContractScreenState extends State<ContractScreen> {
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: selected,
-            items: [
+            decoration: const InputDecoration(labelText: 'Tipo de asesoría'),
+            items: const [
               DropdownMenuItem(
                 value: 'Videoconsulta telemática',
-                child: Text('Videoconsulta (\$${fee.toStringAsFixed(0)} MXN)'),
+                child: Text('Videoconsulta'),
               ),
-              const DropdownMenuItem(
+              DropdownMenuItem(
                 value: 'Revisión contractual',
-                child: Text(r'Revisión contractual ($95 MXN)'),
+                child: Text('Revisión contractual'),
               ),
-              const DropdownMenuItem(
+              DropdownMenuItem(
                 value: 'Consulta escrita',
-                child: Text(r'Consulta escrita ($45 MXN)'),
+                child: Text('Consulta escrita'),
               ),
             ],
             onChanged: (value) => setState(() => selected = value ?? selected),
@@ -2785,25 +2747,20 @@ class _ContractScreenState extends State<ContractScreen> {
               padding: const EdgeInsets.all(16),
               child: Column(
                 children: [
-                  _PriceRow('Honorarios', '\$${fee.toStringAsFixed(2)} MXN'),
-                  const _PriceRow('Custodia LexApp Escrow', r'$0.00 MXN'),
-                  _PriceRow(
-                    'IVA 16%',
-                    '\$${(fee * 0.16).toStringAsFixed(2)} MXN',
-                  ),
-                  const Divider(),
-                  _PriceRow(
-                    'Total',
-                    '\$${(fee * 1.16).toStringAsFixed(2)} MXN',
-                    bold: true,
-                  ),
+                  if (fee != null && fee > 0)
+                    _PriceRow(
+                      'Tarifa de referencia',
+                      '\$${fee.toStringAsFixed(2)} MXN / hora',
+                    ),
+                  const _PriceRow('Enviar la solicitud', r'$0.00 MXN'),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 12),
           const Text(
-            '🔒 Tu pago permanece protegido en LexApp Escrow hasta confirmar el servicio.',
+            'El abogado revisará tu solicitud y te enviará una propuesta con el '
+            'costo. Solo pagas si la aceptas.',
             style: TextStyle(color: AppColors.slate),
           ),
           const SizedBox(height: 18),
@@ -2820,12 +2777,38 @@ class _ContractScreenState extends State<ContractScreen> {
                       ),
                     ),
                   )
-                : const Text('Continuar al pago seguro'),
+                : const Text('Enviar solicitud'),
           ),
         ],
       ),
     );
   }
+
+  Widget _buildSinAbogado() => _Page(
+    title: 'Solicitar asesoría',
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.person_search, size: 48, color: AppColors.slate),
+            const SizedBox(height: 12),
+            const Text(
+              'Primero elige al abogado al que quieres enviar tu solicitud.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () =>
+                  Navigator.pushReplacementNamed(context, AppRoutes.search),
+              child: const Text('Buscar abogado'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _buildExistingContract() => _Page(
     title: 'Contrato del caso #$_existingCaseId',
@@ -2891,27 +2874,13 @@ class _ContractScreenState extends State<ContractScreen> {
 
 class _PriceRow extends StatelessWidget {
   final String label, value;
-  final bool bold;
-  const _PriceRow(this.label, this.value, {this.bold = false});
+  const _PriceRow(this.label, this.value);
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 5),
     child: Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontWeight: bold ? FontWeight.w800 : FontWeight.normal,
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            fontWeight: bold ? FontWeight.w800 : FontWeight.normal,
-          ),
-        ),
-      ],
+      children: [Text(label), Text(value)],
     ),
   );
 }
@@ -2989,7 +2958,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 
   Future<void> _changeCase(int? caseId, List<BackendCase> cases) async {
-    final selectedCase = cases.where((item) => item.idCaso == caseId).firstOrNull;
+    final selectedCase = cases
+        .where((item) => item.idCaso == caseId)
+        .firstOrNull;
     setState(() {
       _selectedCaseId = caseId;
       _loadingInvoices = true;
@@ -3225,7 +3196,9 @@ class _AdditionalChargeScreenState extends State<AdditionalChargeScreen> {
     if (_invoicesFuture != null) return;
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is Map) {
-      _caseId = int.tryParse((args['caseId'] ?? args['idCaso'])?.toString() ?? '');
+      _caseId = int.tryParse(
+        (args['caseId'] ?? args['idCaso'])?.toString() ?? '',
+      );
     } else if (args is int) {
       _caseId = args;
     }
@@ -3662,7 +3635,10 @@ class _CaseDocumentsScreenState extends State<CaseDocumentsScreen> {
       final link = download ? links.urlDescarga : links.url;
       final opened =
           link.isNotEmpty &&
-          await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
+          await launchUrl(
+            Uri.parse(link),
+            mode: LaunchMode.externalApplication,
+          );
       if (!opened) {
         messenger.showSnackBar(
           const SnackBar(content: Text('No se pudo abrir el documento.')),

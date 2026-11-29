@@ -4,40 +4,10 @@ import '../models/lexapp_models.dart';
 class AppDataService extends ChangeNotifier {
   UserProfile user = const UserProfile(name: 'Cliente', email: '');
 
-  final lawyers = const [
-    LawyerModel(
-      name: 'Dra. Sofía Valenzuela',
-      specialty: 'Derecho Civil',
-      credentials: 'Cédula colegial 8841',
-      rating: 4.9,
-      fee: 65,
-    ),
-    LawyerModel(
-      name: 'Lic. María López',
-      specialty: 'Derecho Laboral',
-      credentials: 'Cédula colegial 7712',
-      rating: 4.8,
-      fee: 58,
-    ),
-  ];
-
   final cases = <CaseModel>[];
 
-  final List<PaymentCardModel> paymentCards = [
-    const PaymentCardModel(
-      brand: 'VISA',
-      lastFour: '4582',
-      holderName: 'RICARDO HERNANDEZ',
-      expiry: '08/29',
-      defaultCard: true,
-    ),
-    const PaymentCardModel(
-      brand: 'MASTERCARD',
-      lastFour: '8104',
-      holderName: 'RICARDO HERNANDEZ',
-      expiry: '11/28',
-    ),
-  ];
+  /// Tarjetas que el cliente agrega en este dispositivo (no se envían al backend).
+  final List<PaymentCardModel> paymentCards = [];
 
   bool pinEnabled = true;
   String? pinHash;

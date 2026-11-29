@@ -67,7 +67,7 @@ class ProfileScreen extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: const Text(
-                                'Identidad eIDAS validada',
+                                'Cliente LexApp',
                                 style: TextStyle(
                                   color: AppColors.emerald,
                                   fontSize: 11,
@@ -76,13 +76,7 @@ class ProfileScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 7),
-                            const Text(
-                              '2 Casos activos • 1 En revisión',
-                              style: TextStyle(
-                                color: AppColors.slate,
-                                fontSize: 12,
-                              ),
-                            ),
+                            const _ResumenCasos(),
                           ],
                         ),
                       ),
@@ -312,6 +306,47 @@ class _SectionTitle extends StatelessWidget {
         color: AppColors.textPrimary,
         fontWeight: FontWeight.w800,
       ),
+    ),
+  );
+}
+
+/// "N casos activos • M en revisión" con los datos reales del cliente.
+class _ResumenCasos extends StatefulWidget {
+  const _ResumenCasos();
+
+  @override
+  State<_ResumenCasos> createState() => _ResumenCasosState();
+}
+
+class _ResumenCasosState extends State<_ResumenCasos> {
+  late final Future<String> _resumen = _cargar();
+
+  Future<String> _cargar() async {
+    final repository = context.read<BackendRepository>();
+    final casos = await repository.getAllDashboardCases();
+    final solicitudes = await ApiService().listarMisSolicitudesCaso();
+    final activos = casos.where((c) {
+      final estado = c.estadoCaso.toLowerCase().replaceAll('_', '');
+      return estado != 'cerrado' && estado != 'cancelado';
+    }).length;
+    final enRevision = solicitudes.where((s) {
+      final estado = (s['estadoSolicitud'] ?? s['EstadoSolicitud'] ?? '')
+          .toString()
+          .toLowerCase();
+      return estado.contains('pendiente') || estado.contains('revision');
+    }).length;
+    final casosTexto = activos == 1
+        ? '1 caso activo'
+        : '$activos casos activos';
+    return '$casosTexto • $enRevision en revisión';
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: _resumen,
+    builder: (context, snapshot) => Text(
+      snapshot.data ?? (snapshot.hasError ? '' : 'Cargando casos…'),
+      style: const TextStyle(color: AppColors.slate, fontSize: 12),
     ),
   );
 }
