@@ -1,0 +1,108 @@
+# Genera la app de Android (APK) en GitHub: Actions > Generar APK > Run workflow.
+# Solo se inicia a mano. Necesita dos secretos del repositorio:
+#   ANDROID_KEYSTORE_BASE64    archivo de la firma en base64
+#   ANDROID_KEYSTORE_PASSWORD  contraseña de la firma
+name: Generar APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.47.6
+  FLUTTER_REVISION: 5fc346839b5d0eef006ed8404392afb4dfae428d
+
+jobs:
+  apk:
+    # La firma solo se usa con el código de main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Revisar la dirección del servidor y la firma
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          url=$(jq -r .API_URL config/produccion.json)
+          if [[ ! "$url" =~ ^https://[a-z0-9.-]+\.[a-z]+$ ]]; then
+            echo "::error::API_URL en config/produccion.json debe ser la dirección pública, con https:// y sin / al final."
+            exit 1
+          fi
+          echo "Servidor: $url"
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Faltan los secretos ANDROID_KEYSTORE_BASE64 o ANDROID_KEYSTORE_PASSWORD."
+            exit 1
+          fi
+
+      - name: Preparar Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Preparar Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          if [[ "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" != "$FLUTTER_REVISION" ]]; then
+            echo "::error::La versión descargada de Flutter no es la esperada."
+            exit 1
+          fi
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Descargar dependencias
+        run: |
+          flutter config --no-analytics
+          flutter pub get --enforce-lockfile
+
+      - name: Generar el APK firmado
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/lexapp.jks
+        run: |
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          (umask 077; printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH")
+          if ! keytool -list -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias lexapp > /dev/null 2>&1; then
+            echo "::error::La firma no se pudo abrir: revisa los dos secretos y que el alias sea lexapp."
+            exit 1
+          fi
+          # El número de versión aumenta en cada ejecución: así se puede actualizar sin desinstalar.
+          flutter build apk --release \
+            --dart-define-from-file=config/produccion.json \
+            --build-number="$GITHUB_RUN_NUMBER"
+
+      - name: Comprobar el APK
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          certs=$("$tools/apksigner" verify --print-certs "$apk")
+          echo "$certs" | grep 'SHA-256' || true
+          if echo "$certs" | grep -q 'CN=Android Debug'; then
+            echo "::error::El APK quedó con la firma de prueba."
+            exit 1
+          fi
+          manifest=$("$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk")
+          if ! grep -q 'usesCleartextTraffic.*=false' <<< "$manifest"; then
+            echo "::error::El APK permite conexiones sin HTTPS."
+            exit 1
+          fi
+
+      - name: Guardar el APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: LexApp-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

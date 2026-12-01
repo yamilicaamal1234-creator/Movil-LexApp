@@ -28,13 +28,26 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "true"
     }
 
+    // Firma de la app para instalar. GitHub la entrega en variables de entorno (secretos
+    // del repositorio): ni el archivo ni la contraseña se guardan en el código.
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    if (!keystorePath.isNullOrBlank()) {
+        signingConfigs.create("release") {
+            storeFile = file(keystorePath)
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = "lexapp"
+            // Un almacén PKCS12 usa la misma contraseña para la clave.
+            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
             // La app para instalar solo se conecta con HTTPS.
             manifestPlaceholders["usesCleartextTraffic"] = "false"
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // En la computadora, sin la firma, se usa la de prueba (`flutter run --release`).
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
         }
     }
 }
