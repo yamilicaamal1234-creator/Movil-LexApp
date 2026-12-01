@@ -20,7 +20,7 @@ import '../services/api_service.dart';
 import '../services/google_sign_in_service.dart';
 import '../services/notification_sync.dart';
 import '../models/lexapp_models.dart';
-import '../widgets/document_viewer_modal.dart';
+import '../widgets/lawyer_avatar.dart';
 import 'main_screen.dart';
 
 class MainScreenRoute extends StatelessWidget {
@@ -2160,6 +2160,22 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 }
 
+String _lawyerSpecialties(Map<String, dynamic> lawyer) {
+  final specs = (lawyer['especialidades'] as List?)?.join(' • ') ?? '';
+  return specs.isEmpty ? 'Sin especialidades registradas' : specs;
+}
+
+/// Años de experiencia y calificación; solo lo que realmente está registrado.
+String _lawyerStats(Map<String, dynamic> lawyer) {
+  final years = (lawyer['experienciaAnios'] as num?)?.toInt();
+  final rating = lawyer['calificacionPromedio'] as num?;
+  return [
+    if (years != null)
+      years == 1 ? '1 año de experiencia' : '$years años de experiencia',
+    rating == null ? 'Sin calificaciones' : '★ ${rating.toStringAsFixed(1)}',
+  ].join(' • ');
+}
+
 class SearchLawyerScreen extends StatefulWidget {
   const SearchLawyerScreen({super.key});
   @override
@@ -2356,11 +2372,6 @@ class _SearchLawyerScreenState extends State<SearchLawyerScreen> {
   Widget _lawyerCard(BuildContext context, Map<String, dynamic> lawyer) {
     final name = (lawyer['nombreCompleto'] ?? lawyer['name'] ?? 'Abogado')
         .toString();
-    final specs =
-        (lawyer['especialidades'] as List?)?.join(' • ') ?? 'Derecho General';
-    final rating =
-        (lawyer['calificacionPromedio'] ?? lawyer['rating'] ?? 5.0) as num;
-    final exp = lawyer['experienciaAnios'] ?? 5;
     final fee =
         (lawyer['tarifaRealMxn'] as num?)?.toDouble() ??
         (((lawyer['tarifaPorHoraCentavos'] ?? 0) as num).toDouble() / 100.0);
@@ -2374,15 +2385,7 @@ class _SearchLawyerScreenState extends State<SearchLawyerScreen> {
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: AppColors.line,
-                  child: Icon(
-                    Icons.person_outline,
-                    color: AppColors.textPrimary,
-                    size: 34,
-                  ),
-                ),
+                LawyerAvatar(photoUrl: lawyer['fotoUrl']),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -2409,7 +2412,7 @@ class _SearchLawyerScreenState extends State<SearchLawyerScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              '$specs • $exp años • ★ ${rating.toStringAsFixed(1)}',
+              '${_lawyerSpecialties(lawyer)} • ${_lawyerStats(lawyer)}',
               style: const TextStyle(color: AppColors.slate, fontSize: 13),
             ),
             const SizedBox(height: 12),
@@ -2454,41 +2457,108 @@ class LawyerProfileScreen extends StatefulWidget {
 class _LawyerProfileScreenState extends State<LawyerProfileScreen> {
   Map<String, dynamic>? _lawyer;
   bool _loading = false;
+  String? _error;
+
+  int? get _lawyerId =>
+      int.tryParse((_lawyer?['idAbogado'] ?? _lawyer?['id'])?.toString() ?? '');
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_lawyer == null) {
-      final args = ModalRoute.of(context)?.settings.arguments;
-      if (args is Map<String, dynamic>) {
-        _lawyer = args;
-        final id = _lawyer!['idAbogado'] ?? _lawyer!['id'];
-        if (id is int && _lawyer!['bio'] == null) {
-          _fetchDetalle(id);
-        }
-      }
+    if (_lawyer != null) return;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map<String, dynamic>) {
+      // Se muestra el resumen de la búsqueda mientras llega el perfil completo.
+      _lawyer = args;
+      _loading = true;
+      _fetchDetalle();
     }
   }
 
-  Future<void> _fetchDetalle(int id) async {
-    setState(() => _loading = true);
+  /// GET /api/abogados/{idAbogado}: formación, experiencia, servicios, etc.
+  Future<void> _fetchDetalle() async {
+    final id = _lawyerId;
+    if (id == null) {
+      _loading = false;
+      return;
+    }
     try {
-      // GET /api/abogados/{idAbogado} -> Carga detalle completo
       final detalle = await ApiService().obtenerDetalleAbogado(id);
       if (!mounted) return;
       setState(() {
         _lawyer = detalle;
         _loading = false;
+        _error = null;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _error = ApiService.parseError(e);
+      });
     }
   }
 
+  void _retry() {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    _fetchDetalle();
+  }
+
+  List<Map<String, dynamic>> _items(String key) =>
+      (_lawyer?[key] as List? ?? const [])
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+
+  static String _text(Object? value) => value?.toString().trim() ?? '';
+
+  static String _period(Map<String, dynamic> item) {
+    final start = (item['anioInicio'] as num?)?.toInt() ?? 0;
+    if (start == 0) return '';
+    return '$start – ${item['anioFin'] ?? 'Actualidad'}';
+  }
+
+  Widget _section(String title, List<Widget> children) => Padding(
+    padding: const EdgeInsets.only(top: 12),
+    child: Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+            ...children,
+          ],
+        ),
+      ),
+    ),
+  );
+
+  /// Elemento de una lista del perfil; las líneas vacías no se muestran.
+  Widget _entry(String title, List<String> lines) => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+        for (final line in lines)
+          if (line.isNotEmpty)
+            Text(
+              line,
+              style: const TextStyle(color: AppColors.slate, height: 1.4),
+            ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    if (_lawyer == null) {
+    final lawyer = _lawyer;
+    final idAbogado = _lawyerId;
+    if (lawyer == null || idAbogado == null) {
       return _Page(
         title: 'Perfil del abogado',
         child: Center(
@@ -2500,81 +2570,148 @@ class _LawyerProfileScreenState extends State<LawyerProfileScreen> {
         ),
       );
     }
-    final lawyer = _lawyer!;
+
     final name = (lawyer['nombreCompleto'] ?? lawyer['name'] ?? 'Abogado')
         .toString();
-    final specs =
-        (lawyer['especialidades'] as List?)?.join(' • ') ?? 'Derecho Civil';
-    final bio =
-        (lawyer['bio'] ??
-                'Abogado verificado por el Colegio Oficial con experiencia en litigios y asesoría corporativa.')
-            .toString();
+    final bio = _text(lawyer['bio']);
     final fee =
         (lawyer['tarifaRealMxn'] as num?)?.toDouble() ??
         (((lawyer['tarifaPorHoraCentavos'] ?? 0) as num).toDouble() / 100.0);
-    final idAbogado = (lawyer['idAbogado'] ?? lawyer['id'] ?? 1) as int;
+    final modality = _text(lawyer['modalidad']);
+    final license = _text(lawyer['cedulaProfesional']);
+    final specializations = (lawyer['especializaciones'] as List? ?? const [])
+        .map((item) => item.toString())
+        .toList();
+    final services = _items('servicios');
+    final experience = _items('experiencia');
+    final education = _items('formacion');
 
     return _Page(
       title: 'Perfil del abogado',
-      child: _loading
-          ? const Center(
-              child: CircularProgressIndicator(
-                valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF00B87B)),
+      child: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Center(child: LawyerAvatar(photoUrl: lawyer['fotoUrl'], radius: 54)),
+          const SizedBox(height: 12),
+          Text(
+            name,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+          ),
+          Text(
+            _lawyerSpecialties(lawyer),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.slate),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _lawyerStats(lawyer),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.slate),
+          ),
+          if (license.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              '✓ Cédula profesional: $license',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.emerald,
+                fontWeight: FontWeight.w700,
               ),
-            )
-          : ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                const CircleAvatar(
-                  radius: 46,
-                  child: Icon(Icons.person, size: 54),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  name,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(
-                  specs,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.slate),
-                ),
-                const SizedBox(height: 16),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(bio, style: const TextStyle(height: 1.4)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Disponible hoy para asesoría y videoconsulta',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  onPressed: () => Navigator.pushNamed(
-                    context,
-                    AppRoutes.contract,
-                    arguments: {
-                      'idAbogado': idAbogado,
-                      'nombreAbogado': name,
-                      'tarifaRealMxn': fee,
-                    },
-                  ),
-                  child: const Text('Solicitar asesoría'),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: () => Navigator.pushNamed(context, AppRoutes.chat),
-                  child: const Text('Enviar mensaje preliminar'),
-                ),
-              ],
             ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            fee > 0
+                ? '\$${fee.toStringAsFixed(0)} MXN / h'
+                : 'Tarifa a convenir',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+          ),
+          if (modality.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              modality,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.emerald,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.only(top: 16),
+              child: LinearProgressIndicator(),
+            ),
+          if (_error != null)
+            _section('No se pudo cargar el perfil completo', [
+              const SizedBox(height: 6),
+              Text(_error!),
+              TextButton(onPressed: _retry, child: const Text('Reintentar')),
+            ]),
+          _section('Acerca de', [
+            const SizedBox(height: 6),
+            Text(
+              bio.isEmpty ? 'Sin descripción registrada.' : bio,
+              style: const TextStyle(height: 1.4),
+            ),
+          ]),
+          if (specializations.isNotEmpty)
+            _section('Especializaciones', [
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final item in specializations) Chip(label: Text(item)),
+                ],
+              ),
+            ]),
+          if (services.isNotEmpty)
+            _section('Servicios', [
+              for (final item in services)
+                _entry(_text(item['nombre']), [_text(item['descripcion'])]),
+            ]),
+          if (experience.isNotEmpty)
+            _section('Experiencia', [
+              for (final item in experience)
+                _entry(_text(item['cargo']), [
+                  _text(item['organizacion']),
+                  _period(item),
+                  _text(item['descripcion']),
+                ]),
+            ]),
+          if (education.isNotEmpty)
+            _section('Formación', [
+              for (final item in education)
+                _entry(_text(item['titulo']), [
+                  _text(item['institucion']),
+                  _period(item),
+                ]),
+            ]),
+          const SizedBox(height: 16),
+          ElevatedButton(
+            onPressed: () => Navigator.pushNamed(
+              context,
+              AppRoutes.contract,
+              arguments: {
+                'idAbogado': idAbogado,
+                'nombreAbogado': name,
+                'tarifaRealMxn': fee,
+              },
+            ),
+            child: const Text('Solicitar asesoría'),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'El chat con el abogado se habilita cuando aceptas su propuesta y '
+            'se crea el expediente de tu caso.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.slate),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -2905,10 +3042,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// Cobros pendientes o vencidos del caso seleccionado.
   List<BackendInvoice> _invoices = const [];
 
-  /// Cobro que se va a pagar; null = otro monto (honorarios sin cobro emitido).
+  /// Cobro que se va a pagar; null = honorarios del caso (sin cobro emitido).
   int? _selectedInvoiceId;
   bool _loadingInvoices = false;
+
+  /// Honorarios que faltan por pagar en el caso; null = no se conoce.
+  double? _feeBalance;
   late BackendRepository _repository;
+
+  bool get _feesPaid => _selectedInvoiceId == null && _feeBalance == 0;
 
   @override
   void didChangeDependencies() {
@@ -2936,7 +3078,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
     if (caseId == null) {
       _invoices = const [];
       _selectedInvoiceId = null;
+      _feeBalance = null;
       return;
+    }
+    double? balance;
+    try {
+      balance = await _repository.getFeeBalance(caseId);
+    } catch (_) {
+      // Sin el saldo, el backend sigue validando el monto al pagar.
     }
     List<BackendInvoice> pending;
     try {
@@ -2947,6 +3096,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       pending = const [];
     }
     _invoices = pending;
+    _feeBalance = balance;
     final preferred = pending
         .where((item) => item.idFactura == _initialInvoiceId)
         .firstOrNull;
@@ -2954,6 +3104,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _selectedInvoiceId = selected?.idFactura;
     if (selected != null) {
       _amountController.text = selected.totalPesos.toStringAsFixed(2);
+    } else if (balance != null) {
+      _amountController.text = balance.toStringAsFixed(2);
     }
   }
 
@@ -2982,6 +3134,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
       _selectedInvoiceId = invoice?.idFactura;
       if (invoice != null) {
         _amountController.text = invoice.totalPesos.toStringAsFixed(2);
+      } else if (_feeBalance != null) {
+        _amountController.text = _feeBalance!.toStringAsFixed(2);
       }
     });
   }
@@ -3099,12 +3253,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
             const SizedBox(height: 16),
             DropdownButtonFormField<int>(
               initialValue: _selectedCaseId,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'Caso'),
               items: [
                 for (final item in cases)
                   DropdownMenuItem(
                     value: item.idCaso,
-                    child: Text('Caso #${item.idCaso} · ${item.titulo}'),
+                    child: Text(
+                      'Caso #${item.idCaso} · ${item.titulo}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
               onChanged: (value) => _changeCase(value, cases),
@@ -3131,7 +3289,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     ),
                   const DropdownMenuItem(
                     value: -1,
-                    child: Text('Otro monto (sin cobro emitido)'),
+                    child: Text('Honorarios del caso'),
                   ),
                 ],
                 onChanged: (value) =>
@@ -3140,13 +3298,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
             if (_invoices.isNotEmpty) const SizedBox(height: 14),
             TextField(
               controller: _amountController,
-              readOnly: _selectedInvoiceId != null,
+              readOnly: _selectedInvoiceId != null || _feesPaid,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Monto (MXN)',
                 prefixText: '\$ ',
+                helperMaxLines: 2,
+                helperText: _feesPaid
+                    ? 'No hay honorarios por pagar en este caso.'
+                    : _selectedInvoiceId == null && _feeBalance != null
+                    ? 'Faltan \$${_feeBalance!.toStringAsFixed(2)} de honorarios.'
+                    : null,
               ),
             ),
             const SizedBox(height: 14),
@@ -3165,7 +3329,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
             ),
             const SizedBox(height: 18),
             ElevatedButton(
-              onPressed: _loading ? null : _processPayment,
+              onPressed: _loading || _loadingInvoices || _feesPaid
+                  ? null
+                  : _processPayment,
               child: _loading
                   ? const CircularProgressIndicator()
                   : const Text('Confirmar pago'),
@@ -3423,104 +3589,6 @@ class ConfirmationScreen extends StatelessWidget {
   }
 }
 
-class CaseDetailLexScreen extends StatelessWidget {
-  const CaseDetailLexScreen({super.key});
-  @override
-  Widget build(BuildContext context) => _Page(
-    title: 'Caso #LX-2024-8841',
-    child: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          color: AppColors.emerald,
-          child: ListTile(
-            textColor: AppColors.white,
-            iconColor: AppColors.white,
-            leading: const Icon(Icons.videocam_outlined),
-            title: const Text('Videollamada hoy a las 17:00'),
-            trailing: const Text(
-              'Unirse',
-              style: TextStyle(
-                color: AppColors.white,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            onTap: () => Navigator.pushNamed(context, AppRoutes.waitingRoom),
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Card(
-          child: ListTile(
-            leading: CircleAvatar(child: Icon(Icons.person)),
-            title: Text(
-              'Dra. Sofía Valenzuela',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            subtitle: Text('Derecho Civil • Abogada asignada'),
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Card(
-          child: Padding(
-            padding: EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Línea de tiempo procesal',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                ),
-                SizedBox(height: 14),
-                _Timeline('Caso abierto'),
-                _Timeline('Documentación revisada'),
-                _Timeline('Propuesta aceptada'),
-                _Timeline('Cita telemática programada'),
-                _Timeline('Resolución final', active: false),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        ElevatedButton.icon(
-          onPressed: () => Navigator.pushNamed(context, AppRoutes.documents),
-          icon: const Icon(Icons.folder_open_outlined),
-          label: const Text('Ver documentos'),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: () => Navigator.pushNamed(context, AppRoutes.chat),
-          icon: const Icon(Icons.chat_outlined),
-          label: const Text('Contactar abogada'),
-        ),
-      ],
-    ),
-  );
-}
-
-class _Timeline extends StatelessWidget {
-  final String label;
-  final bool active;
-  const _Timeline(this.label, {this.active = true});
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 7),
-    child: Row(
-      children: [
-        Icon(
-          active ? Icons.check_circle : Icons.radio_button_unchecked,
-          color: active ? AppColors.emerald : AppColors.slate,
-        ),
-        const SizedBox(width: 10),
-        Text(label),
-      ],
-    ),
-  );
-}
-
-/// Documentos de los casos del cliente (GET /api/casos/{id}/documentos).
-/// El cliente puede abrirlos o descargarlos (enlace firmado del backend) y subir
-/// los suyos: quedan "Pendiente de revisión" hasta que el abogado los revisa.
-/// Acepta en la ruta {'caseId': N} para abrir ese caso.
 class CaseDocumentsScreen extends StatefulWidget {
   const CaseDocumentsScreen({super.key});
   @override
@@ -4027,303 +4095,11 @@ class _SignaturePainter extends CustomPainter {
   bool shouldRepaint(covariant _SignaturePainter oldDelegate) => true;
 }
 
-String _formatPickedSize(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-}
-
-class ChatScreenLex extends StatefulWidget {
-  const ChatScreenLex({super.key});
-  @override
-  State<ChatScreenLex> createState() => _ChatScreenLexState();
-}
-
-class _ChatScreenLexState extends State<ChatScreenLex> {
-  final controller = TextEditingController();
-  final messages = <Map<String, dynamic>>[
-    {'text': 'Hola Ricardo, revisé tu consulta.', 'mine': false},
-    {'text': 'Gracias, doctora. Tengo el contrato listo.', 'mine': true},
-    {
-      'text': 'Perfecto. Cuando tengas el documento puedes adjuntarlo aquí.',
-      'mine': false,
-      'file': false,
-    },
-  ];
-  static final phoneOrEmail = RegExp(
-    r'(?:\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b)|(?:\b\d{10}\b)',
-    caseSensitive: false,
-  );
-
-  bool _readMarked = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_readMarked) {
-      _readMarked = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        context.read<AppDataService>().markConversationRead(0);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  void send() {
-    final text = controller.text.trim();
-    if (text.isEmpty) return;
-    if (phoneOrEmail.hasMatch(text)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Por seguridad de tu caso, no está permitido compartir datos personales o de contacto externos dentro de la plataforma',
-          ),
-        ),
-      );
-      return;
-    }
-    setState(() {
-      messages.add({'text': text, 'mine': true});
-      controller.clear();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Dra. Sofía Valenzuela',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-            Text(
-              'En línea',
-              style: TextStyle(fontSize: 12, color: AppColors.emerald),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Llamada de audio',
-            onPressed: () => Navigator.pushNamed(
-              context,
-              AppRoutes.waitingRoom,
-              arguments: false,
-            ),
-            icon: const Icon(Icons.call_outlined),
-          ),
-          IconButton(
-            tooltip: 'Videollamada',
-            onPressed: () => Navigator.pushNamed(
-              context,
-              AppRoutes.waitingRoom,
-              arguments: true,
-            ),
-            icon: const Icon(Icons.videocam_outlined),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pushNamed(context, AppRoutes.caseDetail),
-            child: const Text('Ver caso'),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            color: Theme.of(
-              context,
-            ).colorScheme.primary.withValues(alpha: 0.12),
-            padding: const EdgeInsets.all(10),
-            child: const Text(
-              '🔒 Cifrado de extremo a extremo • Secreto profesional',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppColors.emerald,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: messages.length,
-              itemBuilder: (_, i) {
-                final message = messages[i];
-                final mine = message['mine'] as bool;
-                final attachmentSize = message['size'] is int
-                    ? _formatPickedSize(message['size'] as int)
-                    : '';
-                return Align(
-                  alignment: mine
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 280),
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: mine
-                          ? AppColors.emerald
-                          : Theme.of(context).colorScheme.surface,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: mine
-                            ? AppColors.emerald
-                            : Theme.of(
-                                context,
-                              ).colorScheme.outline.withValues(alpha: 0.25),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          message['text'] as String,
-                          style: TextStyle(
-                            color: mine
-                                ? AppColors.white
-                                : Theme.of(context).colorScheme.onSurface,
-                          ),
-                        ),
-                        if (message['file'] == true) ...[
-                          const SizedBox(height: 8),
-                          InkWell(
-                            onTap: () => DocumentViewerModal.show(
-                              context,
-                              fileName: 'adenda_clausula_penal.pdf',
-                              size: attachmentSize,
-                              isPending: true,
-                            ),
-                            child: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.picture_as_pdf_rounded,
-                                    size: 18,
-                                    color: AppColors.red,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      attachmentSize,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: AppColors.slate,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  const Icon(
-                                    Icons.download_rounded,
-                                    size: 16,
-                                    color: AppColors.emerald,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: () async {
-                      final messenger = ScaffoldMessenger.of(context);
-                      final result = await FilePicker.pickFiles(
-                        type: FileType.any,
-                        allowMultiple: false,
-                        withData: false,
-                        withReadStream: false,
-                        dialogTitle: 'Adjuntar archivo real',
-                      );
-                      if (!mounted) return;
-                      if (result == null || result.files.isEmpty) return;
-                      final file = result.files.single;
-                      if (!mounted) return;
-                      setState(() {
-                        messages.add({
-                          'text': file.name,
-                          'mine': true,
-                          'file': true,
-                          'size': file.size,
-                          'path': file.path,
-                        });
-                      });
-                      if (!mounted) return;
-                      messenger.showSnackBar(
-                        SnackBar(
-                          content: Text('Archivo adjunto: ${file.name}'),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.add_circle_outline),
-                  ),
-                  Expanded(
-                    child: TextField(
-                      controller: controller,
-                      decoration: const InputDecoration(
-                        hintText: 'Escribe un mensaje',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  CircleAvatar(
-                    backgroundColor: AppColors.emerald,
-                    child: IconButton(
-                      onPressed: send,
-                      icon: const Icon(Icons.send, color: AppColors.white),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
+/// Sala de una videollamada agendada. Sin una cita virtual no se puede entrar.
 class WaitingRoomScreen extends StatefulWidget {
-  final bool video;
   final int? caseId;
   final String? meetingLink;
-  const WaitingRoomScreen({
-    super.key,
-    this.video = true,
-    this.caseId,
-    this.meetingLink,
-  });
+  const WaitingRoomScreen({super.key, this.caseId, this.meetingLink});
   @override
   State<WaitingRoomScreen> createState() => _WaitingRoomScreenState();
 }
@@ -4352,6 +4128,7 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
       final desde = DateTime.now().subtract(const Duration(hours: 2));
       final appointment = appointments
           .where((item) => item.idCaso == widget.caseId)
+          .where((item) => item.modalidad?.toLowerCase() != 'presencial')
           .where((item) => item.fechaHora.isAfter(desde))
           .where(
             (item) =>
@@ -4410,19 +4187,15 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
     final micStatus = await Permission.microphone.request();
     mic = micStatus.isGranted;
 
-    if (widget.video) {
-      final cameraStatus = await Permission.camera.request();
-      camera = cameraStatus.isGranted;
-      if (camera) await _startCamera();
-    } else {
-      camera = false;
-    }
+    final cameraStatus = await Permission.camera.request();
+    camera = cameraStatus.isGranted;
+    if (camera) await _startCamera();
 
     if (!mounted) return;
     setState(() {
       _permissionMessage = (!micStatus.isGranted)
           ? 'Activa el permiso de micrófono para hablar.'
-          : (widget.video && !camera)
+          : !camera
           ? 'Activa el permiso de cámara para compartir video.'
           : null;
     });
@@ -4482,14 +4255,11 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
             borderRadius: BorderRadius.circular(16),
           ),
           clipBehavior: Clip.antiAlias,
-          child:
-              widget.video &&
-                  camera &&
-                  _cameraController?.value.isInitialized == true
+          child: camera && _cameraController?.value.isInitialized == true
               ? CameraPreview(_cameraController!)
-              : Center(
+              : const Center(
                   child: Icon(
-                    widget.video ? Icons.videocam_off_outlined : Icons.call,
+                    Icons.videocam_off_outlined,
                     size: 80,
                     color: AppColors.white,
                   ),
@@ -4514,43 +4284,43 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
               () => setState(() => mic = !mic),
             ),
             const SizedBox(width: 16),
-            if (widget.video)
-              _controlButton(
-                camera ? Icons.videocam : Icons.videocam_off,
-                'Cámara',
-                camera,
-                () async {
-                  if (!camera) {
-                    final status = await Permission.camera.request();
-                    if (status.isGranted) {
-                      await _startCamera();
-                    }
-                  } else {
-                    await _cameraController?.dispose();
-                    _cameraController = null;
+            _controlButton(
+              camera ? Icons.videocam : Icons.videocam_off,
+              'Cámara',
+              camera,
+              () async {
+                if (!camera) {
+                  final status = await Permission.camera.request();
+                  if (status.isGranted) {
+                    await _startCamera();
                   }
-                  if (mounted) {
-                    setState(() => camera = _cameraController != null);
-                  }
-                },
-              ),
+                } else {
+                  await _cameraController?.dispose();
+                  _cameraController = null;
+                }
+                if (mounted) {
+                  setState(() => camera = _cameraController != null);
+                }
+              },
+            ),
           ],
         ),
         const SizedBox(height: 16),
-        const Text(
-          'El abogado ya está en la reunión',
+        Text(
+          _meetingLink == null
+              ? 'No hay una videollamada agendada para entrar. Agenda una cita '
+                    'con tu abogado.'
+              : 'Tu videollamada está lista para abrirse.',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: AppColors.emerald,
+            color: _meetingLink == null ? AppColors.slate : AppColors.emerald,
             fontWeight: FontWeight.w700,
           ),
         ),
         const SizedBox(height: 18),
         ElevatedButton(
-          onPressed: _joinMeeting,
-          child: Text(
-            widget.video ? 'Abrir videollamada' : 'Abrir llamada de audio',
-          ),
+          onPressed: _meetingLink == null ? null : _joinMeeting,
+          child: const Text('Abrir videollamada'),
         ),
         OutlinedButton(
           onPressed: () => Navigator.pop(context),
@@ -4578,176 +4348,6 @@ class _WaitingRoomScreenState extends State<WaitingRoomScreen> {
       const SizedBox(height: 6),
       Text(label),
     ],
-  );
-}
-
-class VideoCallScreen extends StatefulWidget {
-  final bool video;
-  const VideoCallScreen({super.key, this.video = true});
-  @override
-  State<VideoCallScreen> createState() => _VideoCallScreenState();
-}
-
-class _VideoCallScreenState extends State<VideoCallScreen> {
-  CameraController? _cameraController;
-  bool mic = true;
-  bool camera = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _startMedia();
-  }
-
-  Future<void> _startMedia() async {
-    mic = (await Permission.microphone.request()).isGranted;
-    if (widget.video) {
-      camera = (await Permission.camera.request()).isGranted;
-      if (camera) await _startCamera();
-    } else {
-      camera = false;
-    }
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _startCamera() async {
-    try {
-      final cameras = await availableCameras();
-      if (cameras.isEmpty) return;
-      final preferred = cameras.firstWhere(
-        (item) => item.lensDirection == CameraLensDirection.front,
-        orElse: () => cameras.first,
-      );
-      final controller = CameraController(
-        preferred,
-        ResolutionPreset.medium,
-        enableAudio: mic,
-      );
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      _cameraController?.dispose();
-      _cameraController = controller;
-      setState(() {});
-    } catch (_) {}
-  }
-
-  @override
-  void dispose() {
-    _cameraController?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFF071324),
-    body: SafeArea(
-      child: Stack(
-        children: [
-          Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: const [
-                CircleAvatar(radius: 58, child: Icon(Icons.person, size: 72)),
-                SizedBox(height: 14),
-                Text(
-                  'Dra. Sofía Valenzuela',
-                  style: TextStyle(
-                    color: AppColors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 18,
-                  ),
-                ),
-                SizedBox(height: 6),
-                Text('00:02:18', style: TextStyle(color: Color(0xB3FFFFFF))),
-              ],
-            ),
-          ),
-          if (widget.video)
-            Positioned(
-              right: 16,
-              top: 16,
-              child: Container(
-                width: 110,
-                height: 150,
-                decoration: BoxDecoration(
-                  color: AppColors.navySoft,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.white),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: camera && _cameraController?.value.isInitialized == true
-                    ? CameraPreview(_cameraController!)
-                    : const Icon(
-                        Icons.person_outline,
-                        color: AppColors.white,
-                        size: 54,
-                      ),
-              ),
-            ),
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 18,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                _callButton(
-                  mic ? Icons.mic : Icons.mic_off,
-                  () => setState(() => mic = !mic),
-                ),
-                if (widget.video)
-                  _callButton(
-                    camera ? Icons.videocam : Icons.videocam_off,
-                    () async {
-                      if (!camera) {
-                        final status = await Permission.camera.request();
-                        if (status.isGranted) {
-                          await _startCamera();
-                        }
-                      } else {
-                        await _cameraController?.dispose();
-                        _cameraController = null;
-                      }
-                      if (mounted) {
-                        setState(() => camera = _cameraController != null);
-                      }
-                    },
-                  ),
-                _callButton(
-                  Icons.description_outlined,
-                  () => Navigator.pushNamed(context, AppRoutes.documents),
-                ),
-                _callButton(
-                  Icons.call_end,
-                  () => Navigator.pushNamedAndRemoveUntil(
-                    context,
-                    AppRoutes.caseDetail,
-                    (route) => route.isFirst,
-                  ),
-                  red: true,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _callButton(
-    IconData icon,
-    VoidCallback onPressed, {
-    bool red = false,
-  }) => CircleAvatar(
-    radius: 25,
-    backgroundColor: red ? AppColors.red : AppColors.navySoft,
-    child: IconButton(
-      onPressed: onPressed,
-      icon: Icon(icon, color: AppColors.white),
-    ),
   );
 }
 

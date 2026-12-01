@@ -174,8 +174,9 @@ class ChatbotService extends ChangeNotifier {
         'atender',
       ],
       reply:
-          'Con gusto te conecto con un abogado de la plataforma. Puedes iniciar '
-          'una conversación o una videollamada desde Mensajes.',
+          'Si ya tienes un expediente, puedes hablar con tu abogado desde '
+          'Mensajes. Las videollamadas se hacen con una cita agendada. Si aún '
+          'no tienes un caso, busca un abogado y solicita una asesoría.',
       suggestions: [escalateLabel, 'Agendar videollamada'],
     ),
     _ChatbotRule(
@@ -268,11 +269,7 @@ class ChatbotService extends ChangeNotifier {
     _warning = null;
 
     _messages.add(
-      ChatbotMessage(
-        text: trimmed,
-        sender: ChatbotSender.user,
-        time: _now(),
-      ),
+      ChatbotMessage(text: trimmed, sender: ChatbotSender.user, time: _now()),
     );
     notifyListeners();
 

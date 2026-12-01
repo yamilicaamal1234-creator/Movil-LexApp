@@ -32,7 +32,6 @@ class AppRoutes {
   static const m16Messages = '/M16';
   static const m17Chat = '/M17';
   static const m18aWaitingRoom = '/M18A';
-  static const m18VideoCall = '/M18';
   static const m19Profile = '/M19';
   static const m20PaymentMethods = '/M20';
   static const m21Security = '/M21';
@@ -59,7 +58,6 @@ class AppRoutes {
   static const chat = '/chat';
   static const chatbot = '/chatbot';
   static const waitingRoom = '/waiting-room';
-  static const videoCall = '/video-call';
   static const paymentMethods = '/payment-methods';
   static const appointment = '/appointment';
   static const security = '/security';
@@ -171,11 +169,6 @@ class AppRoutes {
       case m18aWaitingRoom:
         final waitingArgs = settings.arguments;
         page = WaitingRoomScreen(
-          video: waitingArgs is bool
-              ? waitingArgs
-              : waitingArgs is Map
-              ? waitingArgs['video'] as bool? ?? true
-              : true,
           caseId: waitingArgs is Map
               ? int.tryParse(
                   (waitingArgs['caseId'] ?? waitingArgs['idCaso'])
@@ -187,17 +180,6 @@ class AppRoutes {
               ? (waitingArgs['enlaceReunion'] ?? waitingArgs['meetingLink'])
                     ?.toString()
               : null,
-        );
-        break;
-      case videoCall:
-      case m18VideoCall:
-        final videoArgs = settings.arguments;
-        page = VideoCallScreen(
-          video: videoArgs is bool
-              ? videoArgs
-              : videoArgs is Map
-              ? videoArgs['video'] as bool? ?? true
-              : true,
         );
         break;
       case paymentMethods:

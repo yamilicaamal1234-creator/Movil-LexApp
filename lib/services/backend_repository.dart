@@ -221,6 +221,14 @@ class BackendRepository {
     ).map((item) => BackendInvoice.fromJson(_map(item))).toList();
   }
 
+  /// Lo que falta por pagar de los honorarios del caso (MXN); null si el caso
+  /// no tiene un costo pactado.
+  Future<double?> getFeeBalance(int caseId) async {
+    final response = await api.dio.get('/api/expedientes/$caseId/finanzas');
+    final cents = _map(response.data)['saldoHonorariosCentavos'];
+    return cents is num ? cents / 100 : null;
+  }
+
   /// Cobros por pagar (pendientes o vencidos) de todos los casos activos.
   Future<List<BackendInvoice>> getPendingInvoices() async {
     final cases = await getCases();

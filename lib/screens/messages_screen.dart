@@ -37,6 +37,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
       realtime.messages.listen((_) {
         if (mounted) _loadConversations();
       }),
+      realtime.connected.listen((_) {
+        if (mounted) _loadConversations();
+      }),
       realtime.readReceipts.listen((_) {
         if (mounted) _loadConversations();
       }),
@@ -103,7 +106,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       caseId: caseItem.idCaso,
       lawyer: caseItem.nombreAbogado,
       caseNumber: 'Caso #${caseItem.idCaso}',
-      time: latest == null ? '' : _formatTime(latest.fechaHora),
+      time: latest == null ? '' : _formatTime(latest.fechaHora.toLocal()),
       preview: latest?.mensajeTexto ?? 'Sin mensajes todavía',
       unreadCount: unread.totalNoLeidos,
       online: false,

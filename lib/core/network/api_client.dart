@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_config.dart';
+import 'network_resilience.dart';
 
 class ApiException implements Exception {
   final int? statusCode;
@@ -17,6 +18,7 @@ class ApiException implements Exception {
 class ApiClient {
   ApiClient({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage() {
+    dio.interceptors.add(RetryInterceptor(dio));
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
@@ -88,8 +90,8 @@ class ApiClient {
   final Dio dio = Dio(
     BaseOptions(
       baseUrl: ApiConfig.baseUrl,
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 30),
+      connectTimeout: networkConnectTimeout,
+      receiveTimeout: networkReceiveTimeout,
       headers: {'Accept': 'application/json'},
     ),
   );

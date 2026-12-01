@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'core/theme/app_colors.dart';
@@ -8,12 +10,44 @@ import 'services/chat_service.dart';
 import 'services/chatbot_service.dart';
 import 'services/app_data_service.dart';
 import 'core/routes/app_routes.dart';
+import 'core/constants/api_constants.dart';
 import 'core/network/api_client.dart';
+import 'core/network/network_resilience.dart';
 import 'services/backend_repository.dart';
 import 'services/api_service.dart';
 import 'services/realtime_service.dart';
 
-void main() => runApp(const LexApp());
+void main() {
+  if (!ApiConstants.isReady) {
+    runApp(const _MissingServerApp());
+    return;
+  }
+  unawaited(wakeUpServer());
+  runApp(const LexApp());
+}
+
+/// La app se compiló para instalar sin la dirección pública del backend.
+class _MissingServerApp extends StatelessWidget {
+  const _MissingServerApp();
+
+  @override
+  Widget build(BuildContext context) => const MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: Scaffold(
+      body: Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Esta versión no tiene configurada la dirección del servidor.\n\n'
+            'Escribe la dirección en config/produccion.json y vuelve a '
+            'generar la app.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+    ),
+  );
+}
 
 class LexApp extends StatelessWidget {
   const LexApp({super.key});
@@ -73,6 +107,7 @@ class _ThemeSync extends StatelessWidget {
           e.markNeedsBuild();
           e.visitChildren(rebuild);
         }
+
         root.visitChildren(rebuild);
       });
     }

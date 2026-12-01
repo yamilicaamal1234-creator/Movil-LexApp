@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/api_constants.dart';
+import '../core/network/network_resilience.dart';
 import '../models/backend_models.dart';
 
 class ApiService {
@@ -20,8 +21,8 @@ class ApiService {
     _dio = Dio(
       BaseOptions(
         baseUrl: ApiConstants.baseUrl,
-        connectTimeout: const Duration(seconds: 12),
-        receiveTimeout: const Duration(seconds: 20),
+        connectTimeout: networkConnectTimeout,
+        receiveTimeout: networkReceiveTimeout,
         headers: {
           'Accept': 'application/json',
           'Content-Type': 'application/json',
@@ -29,6 +30,7 @@ class ApiService {
       ),
     );
 
+    _dio.interceptors.add(RetryInterceptor(_dio));
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
@@ -639,7 +641,10 @@ class ApiService {
               return firstErrorList.first.toString();
             }
           }
-        } else if (data is String && data.isNotEmpty) {
+        } else if (data is String &&
+            data.isNotEmpty &&
+            !data.trimLeft().startsWith('<')) {
+          // Las páginas HTML de error del servidor no se muestran.
           return data;
         }
       }
@@ -648,11 +653,14 @@ class ApiService {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.sendTimeout:
         case DioExceptionType.receiveTimeout:
-          return 'Tiempo de conexión agotado con el servidor (${ApiConstants.baseUrl}).';
+          return 'El servidor tardó en responder. Revisa tu conexión e inténtalo de nuevo.';
         case DioExceptionType.connectionError:
-          return 'No se pudo conectar con el servidor (${ApiConstants.baseUrl}). Verifica que el backend esté ejecutándose y en la misma red Wi-Fi.';
+          return 'No se pudo conectar. Revisa tu conexión a internet e inténtalo de nuevo.';
         case DioExceptionType.badResponse:
           final code = error.response?.statusCode;
+          if (RetryInterceptor.isTemporary(error)) {
+            return 'El servidor se está iniciando. Espera un momento e inténtalo de nuevo.';
+          }
           return 'Error en la petición (Código HTTP $code).';
         default:
           return 'Error de red o comunicación: ${error.message ?? 'Intenta nuevamente'}';

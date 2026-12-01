@@ -42,10 +42,11 @@ class _ChatScreenState extends State<ChatScreen> {
       realtime.messages.listen((message) {
         if (message.idCaso != _caseId || !mounted) return;
         _clearTyping();
-        unawaited(_refresh());
+        unawaited(_refreshQuietly());
       }),
+      realtime.connected.listen((_) => unawaited(_refreshQuietly())),
       realtime.readReceipts.listen((caseId) {
-        if (caseId == _caseId && mounted) unawaited(_refresh());
+        if (caseId == _caseId) unawaited(_refreshQuietly());
       }),
       realtime.typing.listen((event) {
         if (event.caseId != _caseId || !mounted) return;
@@ -149,6 +150,14 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  /// Actualización automática: si falla por la señal, se queda lo que ya se ve.
+  Future<void> _refreshQuietly() async {
+    if (!mounted || _caseId == null) return;
+    try {
+      await _refresh();
+    } catch (_) {}
+  }
+
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty || _sending) return;
@@ -204,7 +213,9 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     if (bytes.length > 10 * 1024 * 1024) {
       messenger.showSnackBar(
-        const SnackBar(content: Text('El archivo no puede pesar más de 10 MB.')),
+        const SnackBar(
+          content: Text('El archivo no puede pesar más de 10 MB.'),
+        ),
       );
       return;
     }
@@ -329,8 +340,10 @@ class _ChatScreenState extends State<ChatScreen> {
             ? _errorState(snapshot.error)
             : Column(
                 children: [
+                  if (data!.detail.telefonoAbogado?.trim().isNotEmpty ?? false)
+                    _LawyerPhone(phone: data.detail.telefonoAbogado!.trim()),
                   Expanded(
-                    child: data!.messages.isEmpty
+                    child: data.messages.isEmpty
                         ? const Center(
                             child: Text(
                               'Aún no hay mensajes. Inicia la conversación.',
@@ -451,6 +464,29 @@ class _ConversationData {
   final int currentUserId;
 }
 
+/// Número del abogado, solo informativo: en LexApp no hay llamadas. Llega vacío
+/// si el abogado desactivó "Mostrar mi teléfono a mis clientes".
+class _LawyerPhone extends StatelessWidget {
+  const _LawyerPhone({required this.phone});
+
+  final String phone;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    color: AppColors.surface,
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    child: Text(
+      'Teléfono del abogado: $phone',
+      style: TextStyle(
+        color: AppColors.textPrimary,
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
+}
+
 class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.message,
@@ -520,8 +556,8 @@ class _MessageBubble extends StatelessWidget {
             ),
           const SizedBox(height: 4),
           Text(
-            '${message.fechaHora.hour.toString().padLeft(2, '0')}:'
-            '${message.fechaHora.minute.toString().padLeft(2, '0')}',
+            '${message.fechaHora.toLocal().hour.toString().padLeft(2, '0')}:'
+            '${message.fechaHora.toLocal().minute.toString().padLeft(2, '0')}',
             style: TextStyle(
               fontSize: 10,
               color: isMine ? Colors.white70 : AppColors.slate,

@@ -23,6 +23,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   late Future<_HomeData> _homeData;
   StreamSubscription<void>? _notificationsSub;
+  StreamSubscription<void>? _connectedSub;
 
   @override
   void initState() {
@@ -36,11 +37,15 @@ class _HomeScreenState extends State<HomeScreen> {
     _notificationsSub = realtime.notifications.listen(
       (_) => unawaited(syncNotifications(repository, appData)),
     );
+    _connectedSub = realtime.connected.listen(
+      (_) => unawaited(syncNotifications(repository, appData)),
+    );
   }
 
   @override
   void dispose() {
     _notificationsSub?.cancel();
+    _connectedSub?.cancel();
     super.dispose();
   }
 
@@ -570,6 +575,15 @@ class _HomeScreenState extends State<HomeScreen> {
     BuildContext context,
     BackendAppointment appointment,
   ) async {
+    // La videollamada es solo para citas virtuales.
+    if (appointment.modalidad?.toLowerCase() == 'presencial') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Esta cita es presencial: no tiene videollamada.'),
+        ),
+      );
+      return;
+    }
     var link = appointment.enlaceReunion;
     // Citas antiguas sin enlace: el backend genera la sala (la misma para el abogado).
     if (link == null || link.isEmpty) {

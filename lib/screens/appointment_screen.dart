@@ -161,12 +161,16 @@ class _AppointmentScreenState extends State<AppointmentScreen> {
           children: [
             DropdownButtonFormField<int>(
               initialValue: _selectedCaseId,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'Caso'),
               items: [
                 for (final item in cases)
                   DropdownMenuItem(
                     value: item.idCaso,
-                    child: Text('Caso #${item.idCaso} · ${item.titulo}'),
+                    child: Text(
+                      'Caso #${item.idCaso} · ${item.titulo}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
               onChanged: (value) => setState(() => _selectedCaseId = value),

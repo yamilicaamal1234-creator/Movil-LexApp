@@ -211,7 +211,10 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                   const Expanded(
                     child: Text(
                       'Documentos',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                   TextButton.icon(
@@ -241,14 +244,12 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
                       color: AppColors.emerald,
                     ),
                     title: Text(document.nombreArchivo),
-                    subtitle: Text(
-                      switch (document.estado) {
-                        'pendiente_revision' => 'Pendiente de revisión',
-                        'requiere_correccion' =>
-                          'Requiere corrección: ${document.motivoRechazo ?? ''}',
-                        _ => document.tipoDocumento ?? 'Documento',
-                      },
-                    ),
+                    subtitle: Text(switch (document.estado) {
+                      'pendiente_revision' => 'Pendiente de revisión',
+                      'requiere_correccion' =>
+                        'Requiere corrección: ${document.motivoRechazo ?? ''}',
+                      _ => document.tipoDocumento ?? 'Documento',
+                    }),
                     onTap: () => _openDocument(document, download: false),
                     trailing: IconButton(
                       tooltip: 'Descargar',
@@ -347,7 +348,9 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(
-            soloCalificar ? 'Calificar al abogado' : 'Calificar y finalizar caso',
+            soloCalificar
+                ? 'Calificar al abogado'
+                : 'Calificar y finalizar caso',
           ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -467,11 +470,13 @@ class _CaseDetailScreenState extends State<CaseDetailScreen> {
     }
   }
 
-  static String _formatDate(DateTime date) =>
-      '${date.day.toString().padLeft(2, '0')}/'
-      '${date.month.toString().padLeft(2, '0')}/${date.year} '
-      '${date.hour.toString().padLeft(2, '0')}:'
-      '${date.minute.toString().padLeft(2, '0')}';
+  static String _formatDate(DateTime value) {
+    final date = value.toLocal();
+    return '${date.day.toString().padLeft(2, '0')}/'
+        '${date.month.toString().padLeft(2, '0')}/${date.year} '
+        '${date.hour.toString().padLeft(2, '0')}:'
+        '${date.minute.toString().padLeft(2, '0')}';
+  }
 
   static IconData _eventIcon(String type) => switch (type.toLowerCase()) {
     'mensaje' => Icons.chat_bubble_outline,

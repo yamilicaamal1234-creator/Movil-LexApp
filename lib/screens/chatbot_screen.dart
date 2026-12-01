@@ -52,7 +52,8 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 
   void _onSuggestion(ChatbotService service, String suggestion) {
     if (suggestion == ChatbotService.escalateLabel) {
-      Navigator.pushNamed(context, AppRoutes.chat);
+      // El chat necesita un expediente: se elige en Mensajes.
+      Navigator.pushNamed(context, AppRoutes.m16Messages);
       return;
     }
     _send(service, forcedText: suggestion);
